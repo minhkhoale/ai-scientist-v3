@@ -95,6 +95,8 @@ def test_gaps_need_evidence_from_the_corpus():
 def fake_roles(calls):
     def run(name, prompt, **kw):
         calls.append(name)
+        if name == 'report_glossary':
+            return {'glossary': [{'term': 'policy', 'meaning': 'action generator', 'avoid': ['controller']}]}
         if name == 'report_gaps':
             cid = re.search(r'\[(L[0-9a-f]{8})\]', prompt).group(1)
             return {'gaps': [{'id': 'G1', 'statement': 'no method does X', 'why_open': 'abstracts only', 'evidence': [cid]}]}
@@ -122,7 +124,8 @@ def test_create_runs_the_whole_chain_and_resumes_without_new_calls(tmp_path):
     steps = Steps(tmp_path / 'o' / 'steps', RoleAgent('codex'), run_role_fn=fake_roles(calls))
     path = create.create_report(tmp_path / 'o', steps, idea='Reopen the window after a surprise.', title='T', corpus_specs=[f'folder:{papers}'])
     text = path.read_text()
-    assert calls[:4] == ['report_gaps', 'report_derive', 'report_derive_review', 'report_design']
+    assert calls[:5] == ['report_glossary', 'report_gaps', 'report_derive', 'report_derive_review', 'report_design']
+    assert (tmp_path / 'o' / 'glossary.json').exists()
     assert 'VERIFIED numerically' in text and 'CONJECTURE' in text and 'Appendix A. Derivations and their status' in text
     assert 'this section has not been written yet' not in text and report.verify(tmp_path / 'o' / 'report') == []
     exps = json.loads((tmp_path / 'o' / 'report' / report.EXPERIMENTS).read_text())
