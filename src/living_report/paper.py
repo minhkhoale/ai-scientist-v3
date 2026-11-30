@@ -84,8 +84,9 @@ def _render_input(name, ctx, out, written):
             return 'No glossary supplied.'
         lines = []
         for entry in entries:
+            sym = f" ({entry['symbol']})" if entry.get('symbol') else ''
             avoid = f" (avoid: {', '.join(entry['avoid'])})" if entry.get('avoid') else ''
-            lines.append(f"- **{entry['term']}**: {entry['meaning']}{avoid}")
+            lines.append(f"- **{entry['term']}**{sym}: {entry['meaning']}{avoid}")
         return '\n'.join(lines)
     if name == 'gaps':
         return '\n'.join(f"- {g['id']}: {g['statement']}" for g in ctx['gaps']) or 'No gaps supplied.'
@@ -184,7 +185,7 @@ def polish_prompt(section, draft, retry_note='', glossary=''):
         required='\n'.join(f'- {r}' for r in section['required']), glossary=glossary_block, retry=retry, draft=draft)
 
 
-def write_sections(out, steps, *, only=None, attempts=2, polish=False):
+def write_sections(out, steps, *, only=None, attempts=2, polish=False, polish_agent=None):
     """Write every generated section (or `only` ids). Returns {section id: words}. Cached by input hash."""
     out = Path(out)
     spec = load_spec(out / SPEC_FILE)
@@ -211,14 +212,18 @@ def write_sections(out, steps, *, only=None, attempts=2, polish=False):
                 retry_note = str(exc)
         if body is None:
             raise ValidationError(f'section {sid} failed validation after {attempts} attempts: {retry_note}')
-        if polish:
+        if polish or polish_agent is not None:
             p_retry, polished = '', None
             g_text = _render_input('glossary', ctx, out, written)
             for attempt in range(attempts):
                 p_prompt = polish_prompt(section, body, p_retry, glossary=g_text)
                 p_step = f"{sid}_polish_{exp_hash(p_prompt)}"
                 try:
-                    polished = steps.run('report_polish', p_step, p_prompt, lambda raw: validate_section(raw, section, ctx, inputs_text))
+                    polished = steps.run(
+                        'report_polish', p_step, p_prompt,
+                        lambda raw: validate_section(raw, section, ctx, inputs_text),
+                        agent=polish_agent,
+                    )
                     break
                 except ValidationError as exc:
                     p_retry = str(exc)
