@@ -85,3 +85,19 @@ def test_proposal_must_name_a_known_gap():
     with pytest.raises(RoleOutputError): normalize_proposal(raw,cycle=1,codebase_root=None,gap_ids=frozenset({'G1'}))
     raw['gap_id']='G1'
     assert normalize_proposal(raw,cycle=1,codebase_root=None,gap_ids=frozenset({'G1'}))['gap_id']=='G1'
+
+
+def test_provided_gaps_need_only_a_statement_and_skip_the_generated_gap_rules():
+    from src.ideation.proposal.schema import parse_provided_gaps, render_gap
+    gaps=parse_provided_gaps(['Error grows over long rollouts', {'id':'mine','statement':'No frequency view of motion','why_open':'Untested'}],set())
+    assert [g['id'] for g in gaps]==['gap_1','mine'] and gaps[0]['evidence']==[]
+    assert render_gap(gaps[1])=='mine: No frequency view of motion Why open: Untested'
+    assert [g['id'] for g in parse_provided_gaps({'gaps':[{**gap('G1','L1','L2'),'closest_prior':['L1']}]},{'L1','L2'})]==['G1']
+
+
+def test_provided_gaps_reject_bad_input_instead_of_dropping_it():
+    from src.ideation.proposal.schema import parse_provided_gaps
+    for bad in ([], {'gaps':'x'}, [{'id':'a'}], [{'statement':'s','id':'a'},{'statement':'t','id':'a'}], ['s']*13):
+        with pytest.raises(RoleOutputError): parse_provided_gaps(bad,set())
+    with pytest.raises(RoleOutputError, match='Lfake'):
+        parse_provided_gaps([gap('G1','L1','Lfake')],{'L1'})

@@ -17,6 +17,7 @@ from .graph import (GapCandidate, GraphNode, ResearchGraph, canonicalize, detect
 from .models import prompt_data, Passage, Evidence, ValidationError, identifier, object_fields, text
 from .providers import Paper, retrieve
 from .report import FORMULA
+from .token_ledger import CHARS_PER_TOKEN, TokenLedger, estimate_tokens
 from .verification import verify_gap
 
 LOGGER = logging.getLogger(__name__)
@@ -461,7 +462,8 @@ def run_graph_discovery(*, topic, papers, manuscript, out, provider, settings, g
                  and not any('abstract' in p.section.casefold() for p in d.passages) else d
                  for d in documents]
     write_json(out / 'relevance.json', {'papers': [asdict(row) for row in relevance]})
-    steps = Steps(out / 'steps', generator, run_role_fn)
+    ledger = TokenLedger(out)
+    steps = Steps(out / 'steps', generator, run_role_fn, ledger)
     steps.timeout = settings.role_timeout
     papers_by_id = {d.record.id: d for d in documents if d.origin == 'paper'}
     deep = []
@@ -486,16 +488,20 @@ def run_graph_discovery(*, topic, papers, manuscript, out, provider, settings, g
     jobs.extend(('deep', i, batch) for i, batch in enumerate(deep_batches))
     jobs.extend(('abstract', i, batch) for i, batch in enumerate(abstract_batches))
     jobs.extend(('manuscript', i, [doc]) for i, doc in enumerate(manuscript_parts))
-    def extract_job(job):
-        kind, index, batch = job
-        prompt = _prompt('graph_extract', {'topic': topic, 'documents': [asdict(d) for d in batch]})
+    extract_prompts = [_prompt('graph_extract', {'topic': topic, 'documents': [asdict(d) for d in batch]})
+                       for _kind, _index, batch in jobs]
+    log(f'Estimated extraction prompt tokens: ~{sum(estimate_tokens(p) for p in extract_prompts):,} '
+        f'(characters / {CHARS_PER_TOKEN}; later stages are counted as they run, see token_usage.json).')
+    def extract_job(item):
+        (kind, index, _batch), prompt = item
         # Manuscript citation evidence may resolve to a paper outside this call's batch.
         docs = documents
         step = f'graph_extract_{kind}_{index:05d}'
         return steps.run('graph_extract', step, prompt,
                          lambda raw: namespace_fragment(parse_fragment(raw, docs), step))
     with ThreadPoolExecutor(max_workers=settings.parallel) as executor:
-        fragments = list(executor.map(extract_job, jobs))
+        fragments = list(executor.map(extract_job, zip(jobs, extract_prompts)))
+    log('Extraction token estimate so far:\n' + '\n'.join(ledger.lines()))
     graph = _merge_graphs(fragments)
     for issue in graph.dropped:
         LOGGER.warning('%s', issue)
@@ -607,5 +613,6 @@ def run_graph_discovery(*, topic, papers, manuscript, out, provider, settings, g
                                     ranked, documents, audit, distances)
     write_json(out / 'status.json', {'state': 'completed' if ranked else 'no_supported_gaps',
         'candidate_gaps': len(gaps), 'ranked_gaps': len(ranked), 'handoff_count': handoff_count,
-        'estimated_calls': estimate, 'report': str(report)})
+        'estimated_calls': estimate, 'token_usage': ledger.summary()['total'], 'report': str(report)})
+    log('Token estimate by stage:\n' + '\n'.join(ledger.lines()))
     return report

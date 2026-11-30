@@ -89,6 +89,7 @@ Resolved and uncertain gaps are retained for inspection but excluded from rankin
 - `ranked_gaps.json`, `report.md`: supported rankings and human-readable source/quote provenance.
 - `gaps.json`: handoff `{gaps:[{id,statement,sub_problem,why_open,closing_evidence,closest_prior,evidence}]}`.
 - `status.json`: completion status and `proposal_handoff_ready`.
+- `token_usage.jsonl`, `token_usage.json`: one record per model call, and per-stage totals. They are updated after every call, so they show progress while the run is going.
 
 Rerun the same command and output directory after interruption. Completed role
 steps are revalidated and reused, including a finished output file written before
@@ -105,8 +106,20 @@ Gap discovery sees at most `--max-claims` (default 160) lexically selected claim
 
 Run from a source checkout or editable installation. The repository’s explicit wheel package list was left unchanged under the spec’s restriction on changes outside this module; standalone wheel distribution needs a later packaging update.
 
-Search and extraction costs depend on the supplied corpus; no live cost estimate
-or agent evaluation was performed in implementation.
+Search and extraction costs depend on the supplied corpus. The run counts tokens
+as characters divided by four, per stage: the prompt sent and the result object
+returned. This is an estimate. It leaves out hidden reasoning and the files an agent
+reads itself, so real usage is higher. Agents that report usage (`usageStatus` other
+than `missing` in `agent.log`) add a separate `reported_tokens` figure. Failed calls
+count, because they use quota. Steps reused from a checkpoint do not. The log prints
+the extraction prompt estimate before the first call and the per-stage table at the end.
+To read the totals of a running or stopped run, use:
+
+```
+python -m src.research_discovery.token_ledger RUN_DIR
+```
+
+No agent evaluation was performed in implementation.
 
 The handoff exports only open/partially addressed gaps and actual corpus L IDs,
 with up to eight top-ranked gaps. The existing proposal parser requires 3–8 gaps.

@@ -124,6 +124,11 @@ def test_graph_pipeline_writes_tiered_artifacts_and_handoff(tmp_path, monkeypatc
     assert 'Estimated LLM calls before extraction' not in report.read_text()
     assert json.loads((out / 'status.json').read_text())['estimated_calls'] > 0
     assert 'graph_extract' in calls and 'screen' in calls and 'canonicalize' in calls and 'coverage' in calls
+    usage = json.loads((out / 'token_usage.json').read_text())
+    assert {'graph_extract', 'canonicalize', 'screen'} <= set(usage['stages'])
+    assert usage['stages']['graph_extract']['calls'] == calls.count('graph_extract')
+    assert usage['total']['estimated_tokens'] > 0
+    assert json.loads((out / 'status.json').read_text())['token_usage'] == usage['total']
     rows = json.loads((out / 'research_gaps.json').read_text())['gaps']
     measured = [r['distance'] for r in rows if r['distance']]
     assert measured and all(0 <= d['scd_low'] <= d['scd_high'] <= 1 for d in measured)

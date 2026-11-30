@@ -161,8 +161,10 @@ The choice is host policy, so it comes from environment variables read by the ha
 | Variable | Meaning |
 | - | - |
 | `AGSCI_EVAL_LAUNCHER` | `local` (default), `slurm-job`, `slurm-alloc`, or `auto` |
+| `AGSCI_EVAL_LAUNCHER=slurm-batch` | Submit each evaluation with `sbatch` and poll it without a model. Node failures and preemptions are retried; a restarted harness reattaches to the running job. Jobs live under `AGSCI_EVAL_JOBS_DIR` (default `<run dir>/.agsci_jobs`); `AGSCI_EVAL_POLL_SECONDS` (default 30). See [experiment_jobs.md](experiment_jobs.md). |
 | `AGSCI_EVAL_SLURM_JOBID` | `slurm-job`: run each evaluation as an `srun --overlap` step in this running job (for example an interactive job). Evaluations aimed at the same job take turns. |
 | `AGSCI_EVAL_SLURM_JOB_NAME_REGEX` | `auto`: pick one of your running jobs whose name matches (default `interact`) that no other evaluation holds |
+| `AGSCI_EVAL_SLURM_QOS` | `slurm-batch` only: QOS for the batch job (this cluster's default `interactive` QOS is capped at 10 CPUs per user) |
 | `AGSCI_EVAL_SLURM_PARTITION`, `AGSCI_EVAL_SLURM_ACCOUNT` | `slurm-alloc`: request options; for `auto`, the partition also filters the jobs considered |
 | `AGSCI_EVAL_SLURM_GRES` | default `gpu:1`; set it empty for a CPU-only evaluator |
 | `AGSCI_EVAL_SLURM_CPUS`, `AGSCI_EVAL_SLURM_MEM`, `AGSCI_EVAL_SLURM_EXTRA_ARGS` | more `srun` options (extra args are shell-quoted) |

@@ -57,3 +57,46 @@ def test_copy_still_rejects_a_file_changed_while_copying(tmp_path: Path, monkeyp
     finally:
         os.close(source_fd)
         os.close(destination_fd)
+
+
+def test_verification_retries_a_transient_directory_timestamp_change(tmp_path, monkeypatch):
+    import os
+    from src.pipeline import task_tree
+    from src.pipeline.safe_fs import UnsafeGluePathError
+
+    source, destination = tmp_path / "s", tmp_path / "d"
+    source.mkdir()
+    destination.mkdir()
+    (source / "a.txt").write_text("x")
+    (destination / "a.txt").write_text("x")
+    calls = []
+    real = task_tree._verify_copied_task_tree_once
+
+    def flaky(*args, **kwargs):
+        calls.append(1)
+        if len(calls) < 3:
+            raise UnsafeGluePathError("task source changed while copying: resources")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(task_tree, "_verify_copied_task_tree_once", flaky)
+    monkeypatch.setattr(task_tree, "_VERIFY_RETRY_SECONDS", 0)
+    sfd, dfd = os.open(source, os.O_RDONLY | os.O_DIRECTORY), os.open(destination, os.O_RDONLY | os.O_DIRECTORY)
+    task_tree.verify_copied_task_tree(sfd, dfd, ignore_patterns=())
+    assert len(calls) == 3
+
+
+def test_verification_still_fails_when_the_difference_is_real(tmp_path, monkeypatch):
+    import os
+    import pytest
+    from src.pipeline import task_tree
+    from src.pipeline.safe_fs import UnsafeGluePathError
+
+    source, destination = tmp_path / "s", tmp_path / "d"
+    source.mkdir()
+    destination.mkdir()
+    (source / "a.txt").write_text("x")
+    (destination / "a.txt").write_text("DIFFERENT")
+    monkeypatch.setattr(task_tree, "_VERIFY_RETRY_SECONDS", 0)
+    sfd, dfd = os.open(source, os.O_RDONLY | os.O_DIRECTORY), os.open(destination, os.O_RDONLY | os.O_DIRECTORY)
+    with pytest.raises(UnsafeGluePathError, match="changed while copying"):
+        task_tree.verify_copied_task_tree(sfd, dfd, ignore_patterns=())
