@@ -36,6 +36,7 @@ def build_parser():
     create.add_argument('--method-file', type=Path, help='your own method text; the derivation stage structures and checks it')
     create.add_argument('--task-notes', type=Path)
     create.add_argument('--gaps', type=Path, help='your own gaps JSON ({"gaps": [{id, statement, why_open, evidence}]})')
+    create.add_argument('--glossary', type=Path, help='your own canonical glossary JSON ({"glossary": [{term, meaning, avoid}]})')
     create.add_argument('--agent', default='codex')
     create.add_argument('--model')
     create.add_argument('--reasoning-effort')
@@ -123,6 +124,7 @@ def main(argv=None):
                 method_text=args.method_file.read_text() if args.method_file else '',
                 task_notes=args.task_notes.read_text() if args.task_notes else '',
                 gaps=json.loads(args.gaps.read_text()).get('gaps') if args.gaps else None,
+                glossary=json.loads(args.glossary.read_text()) if args.glossary else None,
                 review_agent=reviewer, write=not args.no_write, derive_rounds=args.derive_rounds, polish=args.polish))
             print('\n'.join(ledger.lines()))
         elif args.command == 'write':

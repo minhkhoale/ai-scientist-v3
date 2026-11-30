@@ -22,10 +22,10 @@ ABSTRACT_CHARS = 700
 _FROZEN_AT = re.compile(r'frozen at [0-9T:+-]+Z?')
 
 
-def build_context(*, goal, gaps, proposals, method_text='', task_notes='', corpus=(), derivation='', lit_review='', idea=''):
+def build_context(*, goal, gaps, proposals, method_text='', task_notes='', corpus=(), derivation='', lit_review='', idea='', glossary=()):
     return {
         'goal': goal.strip(), 'idea': (idea or goal).strip(), 'method_text': method_text.strip(), 'task_notes': task_notes.strip(),
-        'derivation': derivation.strip(), 'lit_review': lit_review.strip(),
+        'derivation': derivation.strip(), 'lit_review': lit_review.strip(), 'glossary': list(glossary),
         'gaps': [{'id': g['id'], 'statement': ' '.join(str(g.get('statement', '')).split())} for g in gaps],
         'proposals': [{'id': r['id'], 'title': r['bundle']['title'], 'statement': r['bundle']['statement'],
                        'mechanism': r['bundle'].get('mechanism', ''), 'gap_id': r['bundle'].get('gap_id', ''),
@@ -78,6 +78,15 @@ def _render_input(name, ctx, out, written):
     experiments, evidence, _ = rep._state(out)
     if name == 'goal':
         return ctx['goal'] or 'No goal text supplied.'
+    if name == 'glossary':
+        entries = ctx.get('glossary') or []
+        if not entries:
+            return 'No glossary supplied.'
+        lines = []
+        for entry in entries:
+            avoid = f" (avoid: {', '.join(entry['avoid'])})" if entry.get('avoid') else ''
+            lines.append(f"- **{entry['term']}**: {entry['meaning']}{avoid}")
+        return '\n'.join(lines)
     if name == 'gaps':
         return '\n'.join(f"- {g['id']}: {g['statement']}" for g in ctx['gaps']) or 'No gaps supplied.'
     if name == 'proposals':
@@ -148,6 +157,10 @@ def validate_section(raw, section, ctx, inputs_text):
         exp.check_narrative(_strip_ids(body), [inputs_text, section['title']])
     except ValueError as exc:
         raise ValidationError(str(exc)) from exc
+    for entry in ctx.get('glossary') or []:
+        for bad in entry.get('avoid') or []:
+            if re.search(rf'\b{re.escape(bad)}\b', body, re.I):
+                raise ValidationError(f"avoided term {bad!r} used; use canonical term {entry['term']!r} instead")
     max_words = section.get('max_words')
     if max_words and words > int(1.25 * max_words):
         raise ValidationError(f"too long: {words} words, keep under {max_words} words")
@@ -162,12 +175,13 @@ def _strip_ids(text):
     return re.sub(r'\b(?:19|20)\d\d\b', '', text)
 
 
-def polish_prompt(section, draft, retry_note=''):
+def polish_prompt(section, draft, retry_note='', glossary=''):
     retry = f'\n## Your previous polish attempt was rejected\n{retry_note}\nFix exactly this and keep everything else.\n' if retry_note else ''
     max_words_line = f"\nMaximum length: {section['max_words']} words (be concise; do not exceed this)." if section.get('max_words') else ''
+    glossary_block = f'\n## Canonical terminology glossary\n{glossary}\n' if glossary and glossary != 'No glossary supplied.' else ''
     return (PROMPTS / 'polish.md').read_text().format(
         title=section['title'], min_words=section['min_words'], max_words_line=max_words_line,
-        required='\n'.join(f'- {r}' for r in section['required']), retry=retry, draft=draft)
+        required='\n'.join(f'- {r}' for r in section['required']), glossary=glossary_block, retry=retry, draft=draft)
 
 
 def write_sections(out, steps, *, only=None, attempts=2, polish=False):
@@ -199,8 +213,9 @@ def write_sections(out, steps, *, only=None, attempts=2, polish=False):
             raise ValidationError(f'section {sid} failed validation after {attempts} attempts: {retry_note}')
         if polish:
             p_retry, polished = '', None
+            g_text = _render_input('glossary', ctx, out, written)
             for attempt in range(attempts):
-                p_prompt = polish_prompt(section, body, p_retry)
+                p_prompt = polish_prompt(section, body, p_retry, glossary=g_text)
                 p_step = f"{sid}_polish_{exp_hash(p_prompt)}"
                 try:
                     polished = steps.run('report_polish', p_step, p_prompt, lambda raw: validate_section(raw, section, ctx, inputs_text))

@@ -206,3 +206,16 @@ def test_polish_pass_runs_caches_and_falls_back_on_invalid_polish(tmp_path):
     assert 'draft draft' in read_block((out2 / report.REPORT).read_text(), 'sec-abstract')
 
 
+def test_glossary_avoid_terms_are_rejected_by_validation(tmp_path):
+    chosen = [proposal(1)]
+    ctx = paper.build_context(
+        goal='Solve X.', gaps=[{'id': 'G1', 'statement': 'gap one'}], proposals=chosen, corpus=CORPUS,
+        glossary=[{'term': 'denoising step', 'meaning': 'one reverse diffusion update', 'avoid': ['primitive replacement']}],
+    )
+    _, out = paper.init_paper_report(tmp_path / 'rep', title='T', context=ctx, proposals=chosen), tmp_path / 'rep'
+    bad_body = ' '.join(['word'] * 180) + ' We run one primitive replacement per action.'
+    with pytest.raises(ValidationError, match="use canonical term 'denoising step'"):
+        paper.write_sections(out, steps(out, [], body=bad_body), only=['abstract'], attempts=1)
+
+
+

@@ -13,10 +13,10 @@ Required elements (preserve every one and list these exact phrases in `covers`):
   - Use **bulleted lists with bold lead-ins** when enumerating multiple gaps, mechanisms, or contributions (never leave 3-4 items crammed into one paragraph).
   - Keep paragraphs short (3-5 sentences) and ensure every equation has a 1-sentence plain-English lead-in explaining what it says.
 - **Strict factual preservation (do NOT change meaning):**
-  - Keep every equation, symbol, number, corpus citation `[L...]`, and claim status (**PENDING**, disputed, conjecture, numerically checked) intact.
+  - Keep every equation, symbol, number, corpus citation `[L...]`, and claim status (**PENDING**, disputed, conjecture, numerically checked) intact. Follow any canonical terminology glossary strictly and never use any listed `avoid` terms.
   - Do NOT add any new numbers, citations, claims, results, or `#`/`##` headings (`###` is allowed).
   - Do NOT claim any pending, conjectured, or disputed item is proved or established.
-{retry}
+{glossary}{retry}
 ## Draft to polish
 {draft}
 

@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from src.ideation.literature.corpus import build_corpus, load_corpus
+from src.ideation.literature.corpus import _atomic_write, build_corpus, load_corpus
 from src.research_discovery.models import ValidationError
 from . import derive as derivation
 from . import paper
@@ -16,6 +16,35 @@ OPEN_STATUSES = ('conjecture', 'failed_check', 'disputed', 'derived_unchecked')
 
 def _corpus_text(corpus, limit=500):
     return '\n'.join(f'[{c.id}] {c.title} ({c.year}): {" ".join(c.abstract.split())[:limit]}' for c in corpus)
+
+
+def validate_glossary(raw):
+    items = raw.get('glossary') if isinstance(raw, dict) else raw
+    if not isinstance(items, list) or not items:
+        raise ValidationError('`glossary` must be a non-empty list')
+    cleaned = []
+    for entry in items:
+        if not isinstance(entry, dict) or not str(entry.get('term', '')).strip() or not str(entry.get('meaning', '')).strip():
+            raise ValidationError('each glossary entry needs non-empty `term` and `meaning`')
+        avoid = entry.get('avoid') or []
+        if not isinstance(avoid, list) or not all(isinstance(a, str) for a in avoid):
+            raise ValidationError(f"glossary term {entry['term']!r}: `avoid` must be a list of strings")
+        cleaned.append({
+            'term': str(entry['term']).strip(),
+            'meaning': str(entry['meaning']).strip(),
+            'avoid': [a.strip() for a in avoid if a.strip()],
+        })
+    return cleaned
+
+
+def render_glossary(glossary):
+    if not glossary:
+        return 'No glossary supplied.'
+    lines = []
+    for entry in glossary:
+        avoid = f" (avoid: {', '.join(entry['avoid'])})" if entry.get('avoid') else ''
+        lines.append(f"- **{entry['term']}**: {entry['meaning']}{avoid}")
+    return '\n'.join(lines)
 
 
 def validate_gaps(raw, corpus_ids):
@@ -75,7 +104,7 @@ def design_to_proposals(experiments, risks, assessed):
 
 
 def create_report(out, steps, *, idea, title, corpus_specs=(), corpus_dir=None, lit_review='', method_text='', task_notes='',
-                  gaps=None, review_agent=None, python=None, spec=None, write=True, review=True, derive_rounds=1, polish=False):
+                  gaps=None, glossary=None, review_agent=None, python=None, spec=None, write=True, review=True, derive_rounds=1, polish=False):
     """Run the whole chain. Every model step is cached, so a failed run resumes where it stopped."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -85,10 +114,21 @@ def create_report(out, steps, *, idea, title, corpus_specs=(), corpus_dir=None, 
     corpus = load_corpus(directory) if (directory / 'manifest.json').exists() else []
     corpus_ids = {c.id for c in corpus}
     lit_text = lit_review.strip()[:MAX_LIT_REVIEW_CHARS]
+    if glossary is None and corpus:
+        g_prompt = (PROMPTS / 'glossary.md').read_text().format(idea=idea, corpus=_corpus_text(corpus, 400))
+        glossary = derivation.run_checked(steps, 'report_glossary', 'glossary', g_prompt, validate_glossary)
+    elif glossary is not None:
+        glossary = validate_glossary(glossary)
+    else:
+        glossary = []
+    if glossary:
+        _atomic_write(out / 'glossary.json', (json.dumps({'glossary': glossary}, indent=2, ensure_ascii=False) + '\n').encode())
+    glossary_text = render_glossary(glossary)
     if gaps is None:
         prompt = (PROMPTS / 'gaps.md').read_text().format(idea=idea, corpus=_corpus_text(corpus) or 'No corpus.', lit_review=lit_text or 'None.')
         gaps = derivation.run_checked(steps, 'report_gaps', 'gaps', prompt, lambda raw: validate_gaps(raw, corpus_ids))
-    assessed = derivation.derive(out, steps, {'idea': idea, 'gaps': json.dumps(gaps, ensure_ascii=False), 'literature': _corpus_text(corpus, 300),
+    assessed = derivation.derive(out, steps, {'idea': idea, 'canonical terminology glossary': glossary_text if glossary else '',
+                                              'gaps': json.dumps(gaps, ensure_ascii=False), 'literature': _corpus_text(corpus, 300),
                                               'literature review': lit_text, 'method text supplied by the user': method_text.strip()},
                                  review_agent=review_agent, max_rounds=derive_rounds, **({'python': python} if python else {}))
     design_prompt = (PROMPTS / 'design.md').read_text().format(
@@ -96,7 +136,7 @@ def create_report(out, steps, *, idea, title, corpus_specs=(), corpus_dir=None, 
     experiments, risks = derivation.run_checked(steps, 'report_design', 'design', design_prompt, lambda raw: validate_design(raw, assessed['claims']))
     proposals = design_to_proposals(experiments, risks, assessed)
     context = paper.build_context(goal=idea, gaps=gaps, proposals=proposals, method_text=method_text, task_notes=task_notes,
-                                  corpus=corpus, derivation=derivation.render(assessed), lit_review=lit_text, idea=idea)
+                                  corpus=corpus, derivation=derivation.render(assessed), lit_review=lit_text, idea=idea, glossary=glossary)
     path = paper.init_paper_report(out / 'report', title=title, context=context, proposals=proposals, spec=spec or DEFAULT_SPEC)
     if write:
         paper.write_sections(out / 'report', steps, polish=polish)
