@@ -120,6 +120,17 @@ def assess(derivation, review=None, *, python=sys.executable, runner=run_numeric
     return {**derivation, 'claims': out}
 
 
+_LEADING_NUM = re.compile(r'^\d+\.\s*')
+
+
+def _escape_cell(value):
+    return str(value).replace('|', '\\|')
+
+
+def _strip_num(value):
+    return _LEADING_NUM.sub('', str(value))
+
+
 def render(assessed):
     """The derivation as Markdown, with a status badge next to every claim."""
     lines = [f"**Setting.** {assessed['setting']}", '']
@@ -131,7 +142,7 @@ def render(assessed):
             s = str(sym).strip()
             return s if (s.startswith('$') and s.endswith('$')) else f'${s}$'
         lines += ['**Notation.**', '', '| Symbol | Meaning |', '|---|---|'] + [
-            f"| {_fmt_sym(n.get('symbol', ''))} | {str(n.get('meaning', '')).replace('|', '\\|')} |"
+            f"| {_fmt_sym(n.get('symbol', ''))} | {_escape_cell(n.get('meaning', ''))} |"
             for n in assessed['notation']] + ['']
     if assessed['assumptions']:
         lines += ['**Assumptions.**', ''] + [f"- ({a['id']}) {a['text']}" for a in assessed['assumptions']] + ['']
@@ -139,12 +150,12 @@ def render(assessed):
         lines += [f"### {claim['id']} ({claim['kind']}) [{BADGE[claim['final_status']]}]", '', claim['statement'], '']
         if claim.get('depends_on'):
             lines += [f"Depends on: {', '.join(claim['depends_on'])}.", '']
-        lines += [f"{i}. {re.sub(r'^\d+\.\s*', '', str(step))}" for i, step in enumerate(claim.get('proof_steps', []), 1)] + ['']
+        lines += [f"{i}. {_strip_num(step)}" for i, step in enumerate(claim.get('proof_steps', []), 1)] + ['']
         if claim.get('check'):
             lines += [f"Check: {claim['numeric_check']['description']} Result: {claim['check']['result']}. {claim['check']['detail']}", '']
         lines += ['Failure cases: ' + '; '.join(claim['failure_cases']), '']
     if assessed['algorithm']:
-        lines += ['**Algorithm.**', ''] + [f"{i}. {re.sub(r'^\d+\.\s*', '', str(s))}" for i, s in enumerate(assessed['algorithm'], 1)] + ['']
+        lines += ['**Algorithm.**', ''] + [f"{i}. {_strip_num(s)}" for i, s in enumerate(assessed['algorithm'], 1)] + ['']
     if assessed['open_questions']:
         lines += ['**Open questions.**', ''] + [f'- {q}' for q in assessed['open_questions']]
     return '\n'.join(lines).strip()

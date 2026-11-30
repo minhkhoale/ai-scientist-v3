@@ -108,7 +108,7 @@ def test_retries_stop_at_the_attempt_limit_and_then_ask_for_the_agent(ctl, clust
 
 
 def test_timeout_resumes_only_when_the_task_says_it_can(ctl, cluster):
-    key = ctl.submit({**SPEC, 'resumable': False}, candidate='c', commit_id='a', stage='full', repo='r')
+    ctl.submit({**SPEC, 'resumable': False}, candidate='c', commit_id='a', stage='full', repo='r')
     cluster.set('101', 'TIMEOUT')
     (event,) = ctl.poll()
     assert event['needs_agent'] is True and event['failure_class'] == 'timeout'

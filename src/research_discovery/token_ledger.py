@@ -66,8 +66,8 @@ class TokenLedger:
     def __init__(self, root: Path):
         self.root = Path(root)
         self._lock = threading.Lock()
-        self._reused = {}
-        self._events = []
+        self._reused: dict[str, int] = {}
+        self._events: list[dict] = []
         try:
             self._events = [json.loads(line) for line in (self.root / EVENTS).read_text().splitlines() if line.strip()]
         except FileNotFoundError:

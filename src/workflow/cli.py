@@ -1,6 +1,5 @@
 """agsci workflow: ideate, plan the report, run experiments, and sync results, resumably."""
 import argparse
-import json
 import sys
 from pathlib import Path
 

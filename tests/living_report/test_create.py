@@ -4,7 +4,7 @@ import re
 import pytest
 
 from src.ideation.role_runner import RoleAgent
-from src.living_report import create, derive, paper, report
+from src.living_report import create, derive, report
 from src.research_discovery.artifacts import Steps
 from src.research_discovery.models import ValidationError
 

@@ -156,7 +156,7 @@ def test_a_proposal_must_name_one_of_the_provided_gaps(tmp_path):
         raw=base(name,prompt,**kwargs)
         if name.startswith('generate'): raw['gap_id']='not_mine'
         return raw
-    path=run_proposal(**{**args(tmp_path,run),'gaps':[{'id':'mine','statement':'Gap'}]})
+    run_proposal(**{**args(tmp_path,run),'gaps':[{'id':'mine','statement':'Gap'}]})
     assert not (tmp_path/'proposals.jsonl').read_text().strip()
 
 
