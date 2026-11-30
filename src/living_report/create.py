@@ -31,6 +31,7 @@ def validate_glossary(raw):
             raise ValidationError(f"glossary term {entry['term']!r}: `avoid` must be a list of strings")
         cleaned.append({
             'term': str(entry['term']).strip(),
+            'symbol': str(entry.get('symbol') or '').strip(),
             'meaning': str(entry['meaning']).strip(),
             'avoid': [a.strip() for a in avoid if a.strip()],
         })
@@ -42,8 +43,9 @@ def render_glossary(glossary):
         return 'No glossary supplied.'
     lines = []
     for entry in glossary:
+        sym = f" ({entry['symbol']})" if entry.get('symbol') else ''
         avoid = f" (avoid: {', '.join(entry['avoid'])})" if entry.get('avoid') else ''
-        lines.append(f"- **{entry['term']}**: {entry['meaning']}{avoid}")
+        lines.append(f"- **{entry['term']}**{sym}: {entry['meaning']}{avoid}")
     return '\n'.join(lines)
 
 
@@ -104,7 +106,8 @@ def design_to_proposals(experiments, risks, assessed):
 
 
 def create_report(out, steps, *, idea, title, corpus_specs=(), corpus_dir=None, lit_review='', method_text='', task_notes='',
-                  gaps=None, glossary=None, review_agent=None, python=None, spec=None, write=True, review=True, derive_rounds=1, polish=False):
+                  gaps=None, glossary=None, review_agent=None, polish_agent=None, python=None, spec=None, write=True, review=True,
+                  derive_rounds=1, polish=False):
     """Run the whole chain. Every model step is cached, so a failed run resumes where it stopped."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -139,7 +142,7 @@ def create_report(out, steps, *, idea, title, corpus_specs=(), corpus_dir=None, 
                                   corpus=corpus, derivation=derivation.render(assessed), lit_review=lit_text, idea=idea, glossary=glossary)
     path = paper.init_paper_report(out / 'report', title=title, context=context, proposals=proposals, spec=spec or DEFAULT_SPEC)
     if write:
-        paper.write_sections(out / 'report', steps, polish=polish)
+        paper.write_sections(out / 'report', steps, polish=polish, polish_agent=polish_agent)
         if review:
             paper.review_report(out / 'report', steps, agent=review_agent)
     return path

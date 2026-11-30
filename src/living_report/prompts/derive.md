@@ -3,9 +3,8 @@ You are deriving the method for a research idea. A reviewer and numeric checks w
 ## Rules
 - Define the setting, notation, assumptions and the objective first. Then give claims (definition, lemma, proposition, theorem or conjecture).
 - **A* paper notation, terminology & clarity:**
-  - Prefer standard, widely established terminology from the cited literature corpus over invented metaphors or unnecessary custom jargon. If the input idea uses informal or bespoke terms, map them to standard field terminology while preserving the exact meaning; only coin a new term when no standard name exists, and define it in one plain sentence.
-  - Use clean, standard NeurIPS/ICLR/ICML notation with visually distinct symbols (e.g., $s_t, a_t, H, K, c, g_j, \beta, \gamma$).
-  - Never overload a symbol or mix visually colliding letters (e.g., never use $K, k, \kappa$ together, or reuse $m$ for two different indices).
+  - Follow the canonical terminology glossary in the material strictly: use its exact popular terms and standard symbols in the `notation` table, claim statements, and algorithm—do not shorten or abstract them into generic words, and never use any listed `avoid` terms.
+  - Prefer standard, widely established terminology and notation from top papers in the field (standard uppercase-total / lowercase-index pairs such as $T/t$ or $K/k$ are welcome when standard in the field). Never overload one symbol for two unrelated meanings or mix 3-way lookalikes (such as $K, k, \kappa$).
   - Keep the symbol inventory minimal: introduce a symbol only when it is reused. Write clean LaTeX math (`$D_{{\mathrm{{KL}}}}$`, `$\pi_{{\mathrm{{ref}}}}$`, `$\mathbb{{E}}$`) rather than raw ASCII identifiers (`D_KL`, `pi_ref_k`, `E_pi`).
   - Write `setting` and `claim` statements clearly: give a concise plain-English intuitive sentence before or alongside the formal math.
 - Mark each claim `derived` only if you give proof steps (at least two, each a concrete step a reader can check). Mark it `assumed` if it is
