@@ -1,6 +1,8 @@
+from dataclasses import replace
 import json
 import pytest
 
+from src.research_discovery import ingest
 from src.research_discovery.config import DiscoverySettings
 from src.research_discovery.driver import run_discovery
 from src.research_discovery.graph import GraphEdge, GraphNode, ResearchGraph, parse_fragment
@@ -35,9 +37,12 @@ def fake_roles(calls, *, kill=None):
             for document in data['documents']:
                 if document['origin'] != 'paper' or not document['passages']: continue
                 source = document['record']['id']; passage = document['passages'][0]
+                method_name = {'Paper 0': 'Predictive planning',
+                               'Paper 1': 'Reactive regulation',
+                               'Paper 2': 'Bayesian state estimation'}[document['record']['title']]
                 nodes.extend([{'id': 'problem_' + source, 'type': 'problem', 'name': 'Long horizon control'},
                               {'id': 'assumption_' + source, 'type': 'assumption', 'name': 'Feedback is observable'},
-                              {'id': 'method_' + source, 'type': 'method', 'name': 'Feedback method ' + source}])
+                              {'id': 'method_' + source, 'type': 'method', 'name': method_name}])
                 span = {'source': source, 'passage': passage['id'], 'start': 0,
                         'end': len(passage['text']), 'quote': passage['text']}
                 edges.extend([{'id': 'addresses_' + source, 'type': 'addresses', 'source': 'method_' + source,
@@ -47,6 +52,16 @@ def fake_roles(calls, *, kill=None):
             return {'nodes': nodes, 'edges': edges}
         if name == 'canonicalize':
             return {'clusters': data['clusters']}
+        if name == 'coverage':
+            doc = next(d for d in data['documents'] if d['origin'] == 'paper')
+            passage = doc['passages'][0]
+            span = {'source': doc['record']['id'], 'passage': passage['id'], 'start': 0,
+                    'end': len(passage['text']), 'quote': passage['text']}
+            cell = lambda level, ev: {'level': level, 'evidence': ev}
+            return {'facets': {f: f + ' facet' for f in ('problem', 'setting', 'failure', 'resolution')},
+                    'methods': [{'method_id': m['method_id'], 'cells': {'problem': cell('covered', [span]),
+                        'setting': cell('partial', [span]), 'failure': cell('unknown', []), 'resolution': cell('covered', [])},
+                        'required_changes': [{'kind': 'relax_assumption', 'description': 'Drop it.'}]} for m in data['methods']]}
         if name == 'synthesize':
             problem = next(n['id'] for n in (row['problem'] for row in data['roadmap']))
             return {'gaps': [{'kind': 'shared_assumption', 'statement': 'Synthesized gap.', 'rationale': 'Several papers.',
@@ -81,7 +96,20 @@ def args(tmp_path, run_role_fn):
         settings=DiscoverySettings(deep_papers=2, expansion_limit=0), log=lambda *_: None)
 
 
-def test_graph_pipeline_writes_tiered_artifacts_and_handoff(tmp_path):
+@pytest.mark.parametrize('paper_ids', [
+    None,
+    ('L950295f1', 'L508289fe', 'L747e84c0'),
+    ('Laaaaaaa0', 'Laaaaaaa1', 'Laaaaaaa2'),
+], ids=['path-derived', 'ci-identifiers', 'similar-identifiers'])
+def test_graph_pipeline_writes_tiered_artifacts_and_handoff(tmp_path, monkeypatch, paper_ids):
+    if paper_ids is not None:
+        original = ingest.make_record
+        def make_record(row, source='operator'):
+            record = original(row, source)
+            if record.title.startswith('Paper '):
+                return replace(record, id=paper_ids[int(record.title.split()[-1])])
+            return record
+        monkeypatch.setattr(ingest, 'make_record', make_record)
     calls = []; kw = args(tmp_path, fake_roles(calls)); report = run_discovery(**kw)
     out = kw['out_dir']
     assert report.exists() and (out / 'roadmap.md').exists()
@@ -95,12 +123,16 @@ def test_graph_pipeline_writes_tiered_artifacts_and_handoff(tmp_path):
     assert len(parse_gaps({'gaps': rows}, allowed)) >= 3
     assert 'Estimated LLM calls before extraction' not in report.read_text()
     assert json.loads((out / 'status.json').read_text())['estimated_calls'] > 0
-    assert 'graph_extract' in calls and 'screen' in calls and 'canonicalize' in calls
+    assert 'graph_extract' in calls and 'screen' in calls and 'canonicalize' in calls and 'coverage' in calls
     usage = json.loads((out / 'token_usage.json').read_text())
     assert {'graph_extract', 'canonicalize', 'screen'} <= set(usage['stages'])
     assert usage['stages']['graph_extract']['calls'] == calls.count('graph_extract')
     assert usage['total']['estimated_tokens'] > 0
     assert json.loads((out / 'status.json').read_text())['token_usage'] == usage['total']
+    rows = json.loads((out / 'research_gaps.json').read_text())['gaps']
+    measured = [r['distance'] for r in rows if r['distance']]
+    assert measured and all(0 <= d['scd_low'] <= d['scd_high'] <= 1 for d in measured)
+    assert 'Gap-distance profile' in report.read_text()
 
 
 def test_graph_pipeline_resumes_after_interruption_without_repeating_finished_steps(tmp_path):

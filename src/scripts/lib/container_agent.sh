@@ -259,13 +259,13 @@ agent_runtime_allowed_env_keys() {
 
 agent_streams_prompt_file() {
   case "$1" in
-    claude|codex|gemini|antigravity) return 0 ;;
+    claude|codex|gemini) return 0 ;;
     *) return 1 ;;
   esac
 }
 
 prompt_file_reference() {
-  printf 'Read the complete task instructions from %s, then follow them exactly.' "$1"
+  printf 'Read the complete task instructions from %s, then follow them exactly. Reading prompt.md is the only permitted tool use.' "$1"
 }
 
 AGENT_PYTHON_BIN="${AGENT_PYTHON_BIN:-$PYTHON_BIN}"
