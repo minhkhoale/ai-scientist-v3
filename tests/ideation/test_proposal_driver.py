@@ -122,3 +122,44 @@ def test_gaps_are_mapped_before_generation_and_ideas_target_them(tmp_path):
     assert json.loads((tmp_path/'gaps.json').read_text())['gaps'][0]['id']=='G1'
     rows=[json.loads(r) for r in (tmp_path/'proposals.jsonl').read_text().splitlines()]
     assert rows and all(r['bundle']['gap_id']=='G2' for r in rows)
+
+
+def test_provided_gaps_replace_gap_analysis_and_ideas_target_them(tmp_path):
+    base,calls=fake_proposal_roles(); prompts={}
+    def run(name,prompt,**kwargs):
+        prompts.setdefault(name,prompt)
+        raw=base(name,prompt,**kwargs)
+        if name.startswith('generate'): raw['gap_id']='mine'
+        return raw
+    mine=[{'id':'mine','statement':'Nobody studies temporal frequency drift'}]
+    kw={**args(tmp_path,run),'gaps':mine}
+    run_proposal(**kw)
+    names=[n for n,_ in calls]
+    assert 'gap_analysis' not in names and 'generate' in names
+    assert 'mine: Nobody studies temporal frequency drift' in prompts['generate'] and 'provided by the user' in prompts['reflect']
+    assert json.loads((tmp_path/'gaps.json').read_text())==json.loads(json.dumps({'gaps':parse_provided(mine),'source':'provided'}))
+    rows=[json.loads(r) for r in (tmp_path/'proposals.jsonl').read_text().splitlines()]
+    assert rows and all(r['bundle']['gap_id']=='mine' for r in rows)
+    before=list(calls); run_proposal(**kw); assert calls==before
+
+
+def test_provided_gaps_cannot_be_swapped_into_a_saved_run(tmp_path):
+    run,_=fake_proposal_roles()
+    run_proposal(**{**args(tmp_path,run),'gaps':[{'id':'a','statement':'One'}]})
+    with pytest.raises(ValueError,match='resume inputs differ'):
+        run_proposal(**{**args(tmp_path,run),'gaps':[{'id':'a','statement':'Changed'}]})
+
+
+def test_a_proposal_must_name_one_of_the_provided_gaps(tmp_path):
+    base,_=fake_proposal_roles()
+    def run(name,prompt,**kwargs):
+        raw=base(name,prompt,**kwargs)
+        if name.startswith('generate'): raw['gap_id']='not_mine'
+        return raw
+    path=run_proposal(**{**args(tmp_path,run),'gaps':[{'id':'mine','statement':'Gap'}]})
+    assert not (tmp_path/'proposals.jsonl').read_text().strip()
+
+
+def parse_provided(gaps):
+    from src.ideation.proposal.schema import parse_provided_gaps
+    return parse_provided_gaps(gaps,set())

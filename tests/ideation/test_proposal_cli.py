@@ -11,7 +11,13 @@ def test_argparse_round_trip():
     ns=cli.build_parser().parse_args(['run','--goal','Reduce drift','--source','folder:/papers',
         '--codebase','/code','--agent','codex','--model','test','--judge-agent','claude',
         '--rounds','2','--per-round','3','--matches-per-round','1','--out','/out'])
-    assert ns.goal=='Reduce drift' and ns.source==['folder:/papers'] and ns.rounds==2
+    assert ns.goal=='Reduce drift' and ns.source==['folder:/papers'] and ns.rounds==2 and ns.gaps is None
+    assert cli.build_parser().parse_args(['run','--goal','g','--source','s','--gaps','/g.json']).gaps.name=='g.json'
+
+
+def test_gaps_file_must_be_valid_json(tmp_path):
+    bad=tmp_path/'gaps.json'; bad.write_text('not json')
+    assert cli.main(['run','--goal','g','--source','folder:/none','--gaps',str(bad),'--out',str(tmp_path/'o')])==2
 
 
 def test_select_preserves_order_and_rejects_unknown(tmp_path):

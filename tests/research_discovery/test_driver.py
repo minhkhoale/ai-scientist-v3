@@ -96,6 +96,11 @@ def test_graph_pipeline_writes_tiered_artifacts_and_handoff(tmp_path):
     assert 'Estimated LLM calls before extraction' not in report.read_text()
     assert json.loads((out / 'status.json').read_text())['estimated_calls'] > 0
     assert 'graph_extract' in calls and 'screen' in calls and 'canonicalize' in calls
+    usage = json.loads((out / 'token_usage.json').read_text())
+    assert {'graph_extract', 'canonicalize', 'screen'} <= set(usage['stages'])
+    assert usage['stages']['graph_extract']['calls'] == calls.count('graph_extract')
+    assert usage['total']['estimated_tokens'] > 0
+    assert json.loads((out / 'status.json').read_text())['token_usage'] == usage['total']
 
 
 def test_graph_pipeline_resumes_after_interruption_without_repeating_finished_steps(tmp_path):

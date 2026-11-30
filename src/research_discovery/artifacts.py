@@ -30,8 +30,8 @@ def native_role(name, prompt, **kwargs):
 
 
 class Steps:
-    def __init__(self, root: Path, agent: RoleAgent, run_role_fn=native_role):
-        self.root,self.agent,self.run_role_fn = root,agent,run_role_fn
+    def __init__(self, root: Path, agent: RoleAgent, run_role_fn=native_role, ledger=None):
+        self.root,self.agent,self.run_role_fn,self.ledger = root,agent,run_role_fn,ledger
 
     def run(self, name, step, prompt, validate, *, agent=None):
         selected = agent or self.agent
@@ -42,6 +42,7 @@ class Steps:
             saved = read_json(completed)
             if saved['input_sha256'] != key:
                 raise ValidationError('completed step inputs differ: '+step)
+            if self.ledger:self.ledger.reuse(name)
             return validate(saved['output'])
         directory.mkdir(parents=True,exist_ok=True)
         request=directory/'request.json'
@@ -57,8 +58,13 @@ class Steps:
             if raw is not None and not isinstance(raw,dict):
                 write_json(directory/'invalid_output.json',raw);output.unlink();raw=None
         if raw is None:
-            raw=self.run_role_fn(name,prompt,out_dir=directory,agent=selected,
-                timeout_seconds=getattr(self,'timeout',1800),container=None)
+            try:
+                raw=self.run_role_fn(name,prompt,out_dir=directory,agent=selected,
+                    timeout_seconds=getattr(self,'timeout',1800),container=None)
+            except BaseException:
+                if self.ledger:self.ledger.record(name,step,prompt,None,directory)
+                raise
+            if self.ledger:self.ledger.record(name,step,prompt,raw,directory)
         if not isinstance(raw,dict):
             raise ValidationError('role failed or did not return an object: '+name)
         try:

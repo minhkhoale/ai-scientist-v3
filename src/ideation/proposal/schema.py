@@ -79,9 +79,47 @@ def parse_gaps(raw, allowed):
     return gaps
 
 
+MAX_PROVIDED_GAPS = 12
+
+
+def parse_provided_gaps(raw, allowed):
+    """Accept gaps the user wrote or exported. Only the statement is required.
+
+    The generated-gap rules (two evidencing papers, 3-8 gaps) do not apply: the user
+    vouches for these gaps. Citations must still name papers in the supplied corpus.
+    """
+    rows = raw.get('gaps') if isinstance(raw, dict) else raw
+    if not isinstance(rows, list) or not rows:
+        raise RoleOutputError('gaps must be a nonempty list')
+    if len(rows) > MAX_PROVIDED_GAPS:
+        raise RoleOutputError(f'at most {MAX_PROVIDED_GAPS} gaps are supported')
+    gaps, unknown = [], set()
+    for number, row in enumerate(rows, 1):
+        if isinstance(row, str): row = {'statement': row}
+        _object(row)
+        gap = {'id': _string(row.get('id', f'gap_{number}'), 'id'), 'statement': _string(row.get('statement'), 'statement')}
+        if gap['id'] in {g['id'] for g in gaps}: raise RoleOutputError('duplicate gap id: '+gap['id'])
+        for key in ('sub_problem', 'why_open', 'closing_evidence'):
+            gap[key] = _string(row[key], key) if row.get(key) is not None else ''
+        evidence = row.get('evidence', [])
+        if not isinstance(evidence, list): raise RoleOutputError('evidence must be a list')
+        gap['evidence'] = [{'citation': e.get('citation'), 'finding': _string(e.get('finding'), 'finding')}
+                           for e in map(_object, evidence)]
+        gap['closest_prior'] = _strings(row.get('closest_prior', []), 'closest_prior')
+        unknown |= {c for c in [*(e['citation'] for e in gap['evidence']), *gap['closest_prior']] if c not in allowed}
+        gaps.append(gap)
+    if unknown:
+        raise RoleOutputError('gaps cite papers outside the supplied corpus: '+', '.join(sorted(map(str, unknown))))
+    return gaps
+
+
 def render_gap(gap):
-    evidence = '; '.join(f"[{e['citation']}] {e['finding']}" for e in gap['evidence'])
-    return f"{gap['id']}: {gap['statement']} Why open: {gap['why_open']} Evidence: {evidence} Closed when: {gap['closing_evidence']}"
+    parts = [f"{gap['id']}: {gap['statement']}"]
+    if gap.get('why_open'): parts.append(f"Why open: {gap['why_open']}")
+    if gap.get('evidence'):
+        parts.append('Evidence: ' + '; '.join(f"[{e['citation']}] {e['finding']}" for e in gap['evidence']))
+    if gap.get('closing_evidence'): parts.append(f"Closed when: {gap['closing_evidence']}")
+    return ' '.join(parts)
 
 
 def normalize_proposal(raw, *, cycle, codebase_root: Path | None, gap_ids: frozenset[str] | None = None):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 from collections.abc import Mapping
@@ -535,18 +536,26 @@ def _run_direct_evaluation(
         note.write("stderr is merged into harness_evaluate_stdout.log\n")
     try:
         settings = settings_from_environment(environment)
-        with planned_launch(command, settings=settings, timeout_seconds=timeout_seconds) as plan:
-            if plan.description["mode"] != "local":
-                manifest.update(launcher=plan.description, launched_command=plan.command)
-                _write_json(manifest_path, manifest)
-            with os.fdopen(_open_new_log(program_dir / "harness_evaluate_stdout.log"), "wb") as log:
-                run = run_contained(
-                    plan.command,
-                    cwd=experiment_dir,
-                    environment=launch_environment(environment, plan),
-                    timeout_seconds=timeout_seconds,
-                    stdout=log,
-                )
+        if settings.mode == "slurm-batch":
+            manifest.update(launcher={"mode": "slurm-batch", "partition": settings.partition, "gres": settings.gres})
+            _write_json(manifest_path, manifest)
+            run = _run_batch_evaluation(
+                command, experiment_dir=experiment_dir, program_dir=program_dir, attempt_id=attempt_id,
+                settings=settings, environment=environment, timeout_seconds=timeout_seconds,
+            )
+        else:
+            with planned_launch(command, settings=settings, timeout_seconds=timeout_seconds) as plan:
+                if plan.description["mode"] != "local":
+                    manifest.update(launcher=plan.description, launched_command=plan.command)
+                    _write_json(manifest_path, manifest)
+                with os.fdopen(_open_new_log(program_dir / "harness_evaluate_stdout.log"), "wb") as log:
+                    run = run_contained(
+                        plan.command,
+                        cwd=experiment_dir,
+                        environment=launch_environment(environment, plan),
+                        timeout_seconds=timeout_seconds,
+                        stdout=log,
+                    )
     except LauncherError as exc:
         manifest.update(finished_at=_utc_now(), exit_code=125, launcher_error=str(exc))
         _write_json(manifest_path, manifest)
@@ -563,6 +572,21 @@ def _run_direct_evaluation(
     manifest.update(finished_at=_utc_now(), exit_code=run.returncode)
     _write_json(manifest_path, manifest)
     return run.returncode
+
+
+def _run_batch_evaluation(command, *, experiment_dir, program_dir, attempt_id, settings, environment, timeout_seconds):
+    """Evaluate through the batch job manager (AGSCI_EVAL_LAUNCHER=slurm-batch)."""
+    from src.experiment_jobs.evaluation import POLL_SECONDS_DEFAULT, run_batch_evaluation
+
+    jobs_root = Path(environment.get("AGSCI_EVAL_JOBS_DIR") or experiment_dir / ".agsci_jobs")
+    poll = float(environment.get("AGSCI_EVAL_POLL_SECONDS") or POLL_SECONDS_DEFAULT)
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{attempt_id}-{program_dir.name}")
+    stdout = program_dir / "harness_evaluate_stdout.log"
+    os.close(_open_new_log(stdout))
+    return run_batch_evaluation(
+        command, cwd=experiment_dir, settings=settings, environment=environment, timeout_seconds=timeout_seconds,
+        jobs_root=jobs_root, candidate=safe, stage="eval", commit_id=attempt_id, stdout_path=stdout, poll_seconds=poll,
+    )
 
 
 _NATIVE_EVALUATOR_FILES = ("capture.py", "evaluate.py")

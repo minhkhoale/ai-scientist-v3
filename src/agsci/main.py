@@ -28,6 +28,8 @@ Commands:
   inspect      Build and serve the run inspector web UI: agsci inspect [build|start|dev]
   discover     Identify and verify evidence-grounded research gaps
   propose      Rank research proposals and select ideas for execution
+  workflow     Run the staged research workflow resumably: agsci workflow run|status|approve|sync
+  report       Create and update the living research report: agsci report init|result|amend|status|verify
   literature   Build a frozen literature corpus: agsci literature build --help
   review       Review a paper PDF with the OpenAI-backed reviewer: agsci review <paper.pdf> [--output review.json]
 
@@ -76,6 +78,14 @@ def main(argv: list[str] | None = None) -> int:
         from src.research_discovery import cli as discovery_cli
 
         return discovery_cli.main(rest)
+    if command == "workflow":
+        from src.workflow import cli as workflow_cli
+
+        return workflow_cli.main(rest)
+    if command == "report":
+        from src.living_report import cli as report_cli
+
+        return report_cli.main(rest)
     if command == "propose":
         from src.ideation.proposal import cli
 

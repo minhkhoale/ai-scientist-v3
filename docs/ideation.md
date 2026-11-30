@@ -187,6 +187,37 @@ unordered top-five candidate ids. Fewer than two eligible candidates stops with
 Elo ranks paper plausibility, not measured experimental performance. Unknown
 candidate and literature references are stripped from the overview.
 
+### Use your own gaps
+
+By default `propose run` finds gaps itself with the `gap_analysis` role. To use
+gaps you wrote or exported, pass `--gaps gaps.json`. The run then skips
+`gap_analysis`. Every proposal must still name one of your gaps in `gap_id`, and
+the judges see your gaps and are told you supplied them.
+
+```bash
+agsci propose run --goal 'Reduce error accumulation in video diffusion' \
+  --source 'folder:/path/to/papers' --gaps gaps.json --agent codex --out results/mine
+```
+
+`gaps.json` is a list, or `{"gaps": [...]}`. An entry is either a string or an object.
+Only `statement` is required. `id` defaults to `gap_1`, `gap_2`, and so on. Other
+fields are `sub_problem`, `why_open`, `closing_evidence`, `closest_prior` (corpus ids)
+and `evidence` (a list of `{citation, finding}`):
+
+```json
+{"gaps": [
+  {"id": "temporal-freq", "statement": "No one measures how temporal frequency drifts over long rollouts",
+   "why_open": "Existing metrics average over frequency"},
+  "Frequency-aware schedules are untested for autoregressive video"
+]}
+```
+
+The rules for generated gaps (two evidencing papers, 3 to 8 gaps) do not apply,
+because you vouch for these. You may give 1 to 12 gaps. A citation that is not in the
+corpus is an error, not silently dropped, so exported discovery gaps need the same
+papers in `--source`. The gaps are part of the run's saved inputs, so changing them
+needs a new `--out`. They are written to `<out>/gaps.json` with `"source": "provided"`.
+
 Select proposals explicitly, in the order they should be executed:
 
 ```bash

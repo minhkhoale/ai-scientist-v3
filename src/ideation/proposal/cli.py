@@ -29,6 +29,7 @@ def build_parser():
     run.add_argument('--rounds', type=int, default=4)
     run.add_argument('--per-round', type=int, default=3)
     run.add_argument('--matches-per-round', type=int, default=6)
+    run.add_argument('--gaps', type=Path, help='JSON file of your own research gaps; skips gap analysis')
     run.add_argument('--out', type=Path)
     select = subs.add_parser('select', help='Choose proposals to execute in the given order')
     select.add_argument('run_dir', type=Path)
@@ -54,6 +55,7 @@ def main(argv=None):
         if args.rounds < 1 or args.per_round < 1 or args.matches_per_round < 0:
             raise ValueError('rounds and per-round must be positive; matches-per-round must be nonnegative')
         if args.codebase is not None and not args.codebase.is_dir(): raise ValueError('codebase must be a directory')
+        gaps = json.loads(args.gaps.read_text()) if args.gaps is not None else None
         slug = '-'.join(re.findall(r'[a-z0-9]+',goal.lower())[:8]) or 'research'
         out = args.out or Path('results/proposals')/slug/datetime.now().strftime('%Y%m%d_%H%M%S')
         corpus_dir = out/'literature'
@@ -63,7 +65,7 @@ def main(argv=None):
         generator = RoleAgent(args.agent,args.model,args.reasoning_effort)
         judge = RoleAgent(args.judge_agent or args.agent,args.judge_model or args.model,args.reasoning_effort)
         path = run_proposal(goal=goal,out_dir=out,corpus=corpus,codebase=args.codebase,
-            generator=generator,judge=judge,settings=ProposalSettings(rounds=args.rounds,
+            generator=generator,judge=judge,gaps=gaps,settings=ProposalSettings(rounds=args.rounds,
                 round=RoundSettings(per_round=args.per_round,matches_per_round=args.matches_per_round,metareview_every=1)))
         print(path)
         print('ID\tElo\tTitle')

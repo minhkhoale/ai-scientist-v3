@@ -7,6 +7,7 @@ import logging
 import os
 import shutil
 import stat
+import time
 from pathlib import Path
 
 from src.investigation.files import task_copy_entry_is_ignored
@@ -37,7 +38,36 @@ def copy_task_tree_at(
     _require_unchanged_directory(source_fd, directory_stat, names, relative_dir)
 
 
+# WekaFS can report a freshly written directory's mtime a millisecond apart between two stats of the same
+# unchanged directory, which fails the copy check at random. A real change persists, so the check is repeated
+# a few times before it is believed. Each attempt still compares the full source and destination manifests.
+_VERIFY_ATTEMPTS = 4
+_VERIFY_RETRY_SECONDS = 0.05
+
+
 def verify_copied_task_tree(
+    source_fd: int,
+    destination_fd: int,
+    *,
+    ignore_patterns: tuple[str, ...],
+    destination_only_paths: frozenset[str] = frozenset(),
+) -> None:
+    for attempt in range(_VERIFY_ATTEMPTS):
+        try:
+            _verify_copied_task_tree_once(
+                source_fd,
+                destination_fd,
+                ignore_patterns=ignore_patterns,
+                destination_only_paths=destination_only_paths,
+            )
+            return
+        except UnsafeGluePathError as exc:
+            if attempt == _VERIFY_ATTEMPTS - 1 or "changed while copying" not in str(exc):
+                raise
+            time.sleep(_VERIFY_RETRY_SECONDS * (attempt + 1))
+
+
+def _verify_copied_task_tree_once(
     source_fd: int,
     destination_fd: int,
     *,

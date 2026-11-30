@@ -11,10 +11,14 @@ may only reach its API from there) and sends only the evaluator command to a GPU
     same job take turns.
     ``slurm-alloc``: ask Slurm for a new allocation for each evaluation (``srun`` blocks while the
     job waits in the queue; the queue wait counts against the harness evaluation timeout).
+    ``slurm-batch``: submit the evaluation with ``sbatch`` and poll it (no model, no blocking ``srun``).
+    Node failures and preemptions are retried; a restarted harness reattaches to the running job.
+    Jobs and logs live under ``AGSCI_EVAL_JOBS_DIR`` (default ``<run dir>/.agsci_jobs``);
+    ``AGSCI_EVAL_POLL_SECONDS`` sets the polling interval (default 30).
     ``auto``: use a running job of yours whose name matches ``AGSCI_EVAL_SLURM_JOB_NAME_REGEX``
     and that no other evaluation holds, otherwise fall back to ``slurm-alloc``.
 
-Other settings (all optional): ``AGSCI_EVAL_SLURM_PARTITION``, ``AGSCI_EVAL_SLURM_ACCOUNT``,
+Other settings (all optional): ``AGSCI_EVAL_SLURM_PARTITION``, ``AGSCI_EVAL_SLURM_ACCOUNT``, ``AGSCI_EVAL_SLURM_QOS`` (``slurm-batch`` only),
 ``AGSCI_EVAL_SLURM_GRES`` (default ``gpu:1``; empty for none), ``AGSCI_EVAL_SLURM_CPUS``,
 ``AGSCI_EVAL_SLURM_MEM``, ``AGSCI_EVAL_SLURM_EXTRA_ARGS`` (shell-quoted ``srun`` flags),
 ``AGSCI_EVAL_SLURM_JOB_NAME_REGEX`` (default ``interact``), ``AGSCI_EVAL_SLURM_LOCK_DIR``.
@@ -36,7 +40,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-MODES = ("local", "slurm-job", "slurm-alloc", "auto")
+MODES = ("local", "slurm-job", "slurm-alloc", "auto", "slurm-batch")
 DEFAULT_JOB_NAME_REGEX = "interact"
 LOCK_POLL_SECONDS = 2.0
 JOB_ENV_PREFIX = "SLURM_"
@@ -53,6 +57,7 @@ class LauncherSettings:
     job_name_regex: str = DEFAULT_JOB_NAME_REGEX
     partition: str | None = None
     account: str | None = None
+    qos: str | None = None
     gres: str | None = "gpu:1"
     cpus: int | None = None
     mem: str | None = None
@@ -102,6 +107,7 @@ def settings_from_environment(environment: Mapping[str, str]) -> LauncherSetting
         job_name_regex=regex,
         partition=text("SLURM_PARTITION"),
         account=text("SLURM_ACCOUNT"),
+        qos=text("SLURM_QOS"),
         gres=gres,
         cpus=int(cpus_text) if cpus_text else None,
         mem=text("SLURM_MEM"),
@@ -217,6 +223,8 @@ def planned_launch(
     if settings.mode == "local":
         yield LaunchPlan(list(command), {"mode": "local"})
         return
+    if settings.mode == "slurm-batch":
+        raise LauncherError("slurm-batch evaluations are submitted by experiment_jobs, not planned_launch")
     if settings.mode == "slurm-alloc":
         yield _alloc_plan(command, settings, timeout_seconds)
         return
