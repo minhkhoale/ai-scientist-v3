@@ -9,7 +9,7 @@ Required elements (preserve every one and list these exact phrases in `covers`):
 ## Editing rules (Widom technical-paper style)
 - Make every sentence easy to understand on the first read for a researcher with general ML background:
   - One core idea per sentence; replace dense hyphenated noun-stacks, semicolon chains, and passive meta-commentary ("The formulation connects X to Y") with direct causal prose ("X does Y so that Z").
-  - Explain any shorthand or technical phrase in plain words the first time it appears, and preserve any concrete running example.
+  - Preserve any concrete running example. Only define technical or glossary terms in Introduction or Preliminaries (or on their first appearance in Method); in later sections (Related Work, Setup, Discussion, Conclusion), cut redundant glossary re-definitions and use the terms directly.
   - Use **bulleted lists with bold lead-ins** when enumerating multiple gaps, mechanisms, or contributions (never leave 3-4 items crammed into one paragraph).
   - Keep paragraphs short (3-5 sentences) and ensure every equation has a 1-sentence plain-English lead-in explaining what it says.
 - **Strict factual preservation (do NOT change meaning):**

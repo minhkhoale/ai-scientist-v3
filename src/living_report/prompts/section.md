@@ -12,7 +12,7 @@ Required elements (cover every one; list the ones you covered in `covers`, using
 - **Widom-style A* technical paper writing (clear, top-down, reader-first):**
   - Write for first-read clarity by a reader with general ML background: use **one core idea per sentence**, short paragraphs (3-5 sentences), and **causal active verbs** ("X does Y so that Z") instead of passive meta-commentary ("The formulation connects X to Y").
   - Ground abstract ideas with the supplied **running example** (when present in Inputs) across Preliminaries and Method; brief qualitative mental pictures are encouraged (only invented facts, measurements, or citations are forbidden).
-  - Avoid dense hyphenated noun-stacks, semicolon chains, and cryptic compression. Being concise means cutting repetition—not packing four concepts into one dense phrase. Never introduce a shorthand phrase or technical label without first explaining what it means in plain words.
+  - Avoid dense hyphenated noun-stacks, semicolon chains, and cryptic compression. Being concise means cutting repetition—not packing four concepts into one dense phrase. Define a technical term in plain words only on its first introduction (in Introduction or Preliminaries, or when first introduced in Method); in later sections (Related Work, Setup, Discussion, Conclusion), use established glossary terms directly without re-defining them.
   - **Use visual structure:** whenever enumerating multiple gaps, mechanisms, or contributions, use a bulleted list with **bold lead-ins** rather than packing them into one unbroken paragraph.
   - Style contrast to follow:
     - *Too stiff:* "The formulation connects optimal updates to continuation values, which describe future returns."

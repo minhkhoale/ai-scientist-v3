@@ -20,7 +20,7 @@ DEFAULT_SPEC = {'sections': [
      'required': ['notation and definitions taken from the method text', 'the objective being optimised'],
      'inputs': ['glossary', 'method_text', 'derivation', 'goal']},
     {'id': 'method', 'title': '3. Method', 'kind': 'generated', 'min_words': 500, 'max_words': 1600,
-     'purpose': 'Present the method top-down: open with a 2-3 sentence roadmap and high-level intuition (anchored in the running example if supplied), then explain each mechanism, key equation, algorithm, assumptions, and failure cases in causal active English. Summarize theorems and cite Appendix A for full proofs rather than repeating proof steps inline.',
+     'purpose': 'Present the method top-down: open with a 2-3 sentence roadmap and high-level intuition (anchored in the running example if supplied), then explain each mechanism, assumptions, and failure cases in causal active English. Write out explicit display equations for every core update rule, schedule, trigger, and training/evaluation target present in the inputs rather than describing them only verbally; summarize theorems and cite Appendix A for full proofs rather than repeating proof steps inline.',
      'required': ['each proposal mechanism', 'assumptions', 'failure cases', 'derivations or a PENDING (derivation) marker'],
      'inputs': ['glossary', 'method_text', 'derivation', 'proposals', 'previous']},
     {'id': 'related', 'title': '4. Related work', 'kind': 'generated', 'min_words': 300, 'max_words': 650,
