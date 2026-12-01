@@ -36,6 +36,7 @@ def build_parser():
     create.add_argument('--method-file', type=Path, help='your own method text; the derivation stage structures and checks it')
     create.add_argument('--task-notes', type=Path)
     create.add_argument('--gaps', type=Path, help='your own gaps JSON ({"gaps": [{id, statement, why_open, evidence}]})')
+    create.add_argument('--glossary', type=Path, help='your own canonical glossary JSON ({"glossary": [{term, meaning, avoid}]})')
     create.add_argument('--agent', default='codex')
     create.add_argument('--model')
     create.add_argument('--reasoning-effort')
@@ -43,6 +44,9 @@ def build_parser():
     create.add_argument('--review-model')
     create.add_argument('--derive-rounds', type=int, default=1, help='max derive-review-revise rounds (stops early when verdict is ok and no checks fail)')
     create.add_argument('--polish', action='store_true', help='run a second clarity-editing pass on every generated section')
+    create.add_argument('--polish-agent', help='a different agent for the clarity-editing pass (implies --polish)')
+    create.add_argument('--polish-model')
+    create.add_argument('--no-outline', action='store_true', help='skip planning the paragraph-by-paragraph section outline before writing')
     create.add_argument('--no-write', action='store_true', help='stop after the design; do not write the prose')
     write = subs.add_parser('write', help='Write the generated sections of a --paper report, with validation')
     write.add_argument('out', type=Path)
@@ -50,7 +54,11 @@ def build_parser():
     write.add_argument('--model')
     write.add_argument('--reasoning-effort')
     write.add_argument('--only', nargs='*', help='section ids to (re)write')
+    write.add_argument('--outline', type=Path, help='use a custom outline JSON instead of generating one')
+    write.add_argument('--no-outline', action='store_true', help='skip planning the paragraph-by-paragraph section outline before writing')
     write.add_argument('--polish', action='store_true', help='run a second clarity-editing pass on every written section')
+    write.add_argument('--polish-agent', help='a different agent for the clarity-editing pass (implies --polish)')
+    write.add_argument('--polish-model')
     write.add_argument('--review', action='store_true', help='then review the whole draft once')
     write.add_argument('--review-agent', help='a different agent for the review')
     write.add_argument('--review-model')
@@ -116,6 +124,7 @@ def main(argv=None):
             ledger = TokenLedger(args.out)
             steps = Steps(args.out / 'create_steps', RoleAgent(args.agent, args.model, args.reasoning_effort), ledger=ledger)
             reviewer = RoleAgent(args.review_agent, args.review_model, args.reasoning_effort) if args.review_agent else None
+            polisher = RoleAgent(args.polish_agent, args.polish_model, args.reasoning_effort) if args.polish_agent else None
             print(create.create_report(
                 args.out, steps, idea=args.idea if args.idea is not None else args.idea_file.read_text(), title=args.title,
                 corpus_specs=args.source, corpus_dir=args.corpus_dir,
@@ -123,7 +132,9 @@ def main(argv=None):
                 method_text=args.method_file.read_text() if args.method_file else '',
                 task_notes=args.task_notes.read_text() if args.task_notes else '',
                 gaps=json.loads(args.gaps.read_text()).get('gaps') if args.gaps else None,
-                review_agent=reviewer, write=not args.no_write, derive_rounds=args.derive_rounds, polish=args.polish))
+                glossary=json.loads(args.glossary.read_text()) if args.glossary else None,
+                review_agent=reviewer, polish_agent=polisher, write=not args.no_write,
+                derive_rounds=args.derive_rounds, polish=args.polish, outline=not args.no_outline))
             print('\n'.join(ledger.lines()))
         elif args.command == 'write':
             from src.ideation.role_runner import RoleAgent
@@ -132,7 +143,11 @@ def main(argv=None):
             from . import paper
             ledger = TokenLedger(args.out)
             steps = Steps(args.out / 'write_steps', RoleAgent(args.agent, args.model, args.reasoning_effort), ledger=ledger)
-            counts = paper.write_sections(args.out, steps, only=args.only, polish=args.polish)
+            polisher = RoleAgent(args.polish_agent, args.polish_model, args.reasoning_effort) if args.polish_agent else None
+            outline_data = json.loads(args.outline.read_text()) if args.outline else None
+            counts = paper.write_sections(
+                args.out, steps, only=args.only, polish=args.polish, polish_agent=polisher,
+                outline=not args.no_outline and outline_data is None, outline_data=outline_data)
             print('\n'.join(f'{sid}\t{words} words' for sid, words in counts.items()) or 'no sections written')
             if args.review:
                 reviewer = RoleAgent(args.review_agent, args.review_model, args.reasoning_effort) if args.review_agent else None

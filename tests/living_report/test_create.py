@@ -95,6 +95,8 @@ def test_gaps_need_evidence_from_the_corpus():
 def fake_roles(calls):
     def run(name, prompt, **kw):
         calls.append(name)
+        if name == 'report_glossary':
+            return {'glossary': [{'term': 'policy', 'meaning': 'action generator', 'avoid': ['controller']}]}
         if name == 'report_gaps':
             cid = re.search(r'\[(L[0-9a-f]{8})\]', prompt).group(1)
             return {'gaps': [{'id': 'G1', 'statement': 'no method does X', 'why_open': 'abstracts only', 'evidence': [cid]}]}
@@ -108,6 +110,12 @@ def fake_roles(calls):
                                      'analysis': 'paired difference', 'gpu_hours': 0, 'seeds': 3}], 'risks': ['noise']}
         if name == 'report_review':
             return {'verdict': 'ok', 'issues': []}
+        if name == 'report_outline':
+            sids = re.findall(r'^- `([^`]+)`', prompt, re.M)
+            return {'story': 'Solve X clearly.', 'sections': {
+                sid: [{'paragraph': f'Main point for {sid}', 'key_points': ['Explain the key idea.'],
+                       'story_role': 'Advances the paper story.', 'reader_check': 'Needed for clarity.'}]
+                for sid in sids}}
         required = [l[2:] for l in prompt.split('Required elements')[1].split('## Rules')[0].splitlines() if l.startswith('- ')]
         words = int(re.search(r'Minimum length: (\d+) words', prompt).group(1))
         return {'markdown': ' '.join(['word'] * (words + 5)), 'covers': required}
@@ -122,7 +130,8 @@ def test_create_runs_the_whole_chain_and_resumes_without_new_calls(tmp_path):
     steps = Steps(tmp_path / 'o' / 'steps', RoleAgent('codex'), run_role_fn=fake_roles(calls))
     path = create.create_report(tmp_path / 'o', steps, idea='Reopen the window after a surprise.', title='T', corpus_specs=[f'folder:{papers}'])
     text = path.read_text()
-    assert calls[:4] == ['report_gaps', 'report_derive', 'report_derive_review', 'report_design']
+    assert calls[:5] == ['report_glossary', 'report_gaps', 'report_derive', 'report_derive_review', 'report_design']
+    assert (tmp_path / 'o' / 'glossary.json').exists()
     assert 'VERIFIED numerically' in text and 'CONJECTURE' in text and 'Appendix A. Derivations and their status' in text
     assert 'this section has not been written yet' not in text and report.verify(tmp_path / 'o' / 'report') == []
     exps = json.loads((tmp_path / 'o' / 'report' / report.EXPERIMENTS).read_text())
