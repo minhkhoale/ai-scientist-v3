@@ -107,7 +107,7 @@ def design_to_proposals(experiments, risks, assessed):
 
 def create_report(out, steps, *, idea, title, corpus_specs=(), corpus_dir=None, lit_review='', method_text='', task_notes='',
                   gaps=None, glossary=None, review_agent=None, polish_agent=None, python=None, spec=None, write=True, review=True,
-                  derive_rounds=1, polish=False):
+                  derive_rounds=1, polish=False, outline=True):
     """Run the whole chain. Every model step is cached, so a failed run resumes where it stopped."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -142,7 +142,7 @@ def create_report(out, steps, *, idea, title, corpus_specs=(), corpus_dir=None, 
                                   corpus=corpus, derivation=derivation.render(assessed), lit_review=lit_text, idea=idea, glossary=glossary)
     path = paper.init_paper_report(out / 'report', title=title, context=context, proposals=proposals, spec=spec or DEFAULT_SPEC)
     if write:
-        paper.write_sections(out / 'report', steps, polish=polish, polish_agent=polish_agent)
+        paper.write_sections(out / 'report', steps, polish=polish, polish_agent=polish_agent, outline=outline)
         if review:
             paper.review_report(out / 'report', steps, agent=review_agent)
     return path

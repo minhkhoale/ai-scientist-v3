@@ -110,6 +110,12 @@ def fake_roles(calls):
                                      'analysis': 'paired difference', 'gpu_hours': 0, 'seeds': 3}], 'risks': ['noise']}
         if name == 'report_review':
             return {'verdict': 'ok', 'issues': []}
+        if name == 'report_outline':
+            sids = re.findall(r'^- `([^`]+)`', prompt, re.M)
+            return {'story': 'Solve X clearly.', 'sections': {
+                sid: [{'paragraph': f'Main point for {sid}', 'key_points': ['Explain the key idea.'],
+                       'story_role': 'Advances the paper story.', 'reader_check': 'Needed for clarity.'}]
+                for sid in sids}}
         required = [l[2:] for l in prompt.split('Required elements')[1].split('## Rules')[0].splitlines() if l.startswith('- ')]
         words = int(re.search(r'Minimum length: (\d+) words', prompt).group(1))
         return {'markdown': ' '.join(['word'] * (words + 5)), 'covers': required}

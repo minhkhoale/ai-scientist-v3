@@ -24,6 +24,7 @@ Required elements (cover every one; list the ones you covered in `covers`, using
   - Use clean, consistent LaTeX (`$\pi_{{\mathrm{{ref}}}}$`, `$D_{{\mathrm{{KL}}}}$`, `$\mathbb{{E}}$`); never write raw ASCII math (`pi_ref_k`, `V_tilde`, `bar_alpha_m`). Define every symbol in plain words the first time it appears, and include a compact Notation table in Preliminaries.
   - Write naturally: refer to *Theorem T1*, *Gap G1*, *Experiment X1* without wrapping every ID in code backticks, and state verification status cleanly once per claim instead of repeating verbose parenthetical tags after every sentence.
 - Stay within the length budget. Do not repeat full equations, algorithm steps, theorem statements, or experiment tables that belong in another section or Appendix A; cross-reference them instead.
+- If a `Section outline` input is provided, follow its paragraph-by-paragraph bullet plan closely so every paragraph advances the paper's story, stays clear to the reader, and avoids unnecessary tangents.
 - Use only the material under "Inputs". Do not add facts, numbers, results, theorems, derivations or citations of your own.
 - Every number must appear in the inputs. Do not invent measurements.
 - Cite literature only by corpus id in square brackets, such as [L1a2b3c4d], and only ids listed in the corpus input.

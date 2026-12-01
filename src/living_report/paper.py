@@ -12,6 +12,8 @@ from .spec import DEFAULT_SPEC, load_spec
 
 CONTEXT = 'context.json'
 SPEC_FILE = 'spec.json'
+OUTLINE_JSON = 'outline.json'
+OUTLINE_MD = 'outline.md'
 PENDING_SECTION = '**PENDING**: this section has not been written yet. Run `agsci report write`.'
 _CITATION = re.compile(r'\bL[0-9a-f]{8}\b')
 _HEADING = re.compile(r'^#{1,2}\s', re.M)
@@ -127,8 +129,98 @@ def _render_input(name, ctx, out, written):
     raise ValueError(name)
 
 
-def section_prompt(section, ctx, out, written, retry_note=''):
-    inputs = '\n\n'.join(f"### {name}\n{_render_input(name, ctx, out, written)}" for name in section.get('inputs', []))
+def validate_outline(raw, section_ids):
+    if not isinstance(raw, dict):
+        raise ValidationError('outline must be a JSON object')
+    story = str(raw.get('story', '')).strip()
+    if not story:
+        raise ValidationError('outline needs a non-empty `story`')
+    raw_sections = raw.get('sections')
+    if not isinstance(raw_sections, dict):
+        raise ValidationError('outline needs a `sections` object mapping section ids to paragraph lists')
+    cleaned = {}
+    for sid in section_ids:
+        paras = raw_sections.get(sid)
+        if not isinstance(paras, list) or not paras:
+            raise ValidationError(f'outline is missing a non-empty paragraph list for section {sid!r}')
+        items = []
+        for idx, p in enumerate(paras, 1):
+            if not isinstance(p, dict):
+                raise ValidationError(f'outline section {sid!r} paragraph {idx} must be an object')
+            label = str(p.get('paragraph', '')).strip()
+            points = [str(pt).strip() for pt in (p.get('key_points') or []) if str(pt).strip()] if isinstance(p.get('key_points'), list) else []
+            role = str(p.get('story_role', '')).strip()
+            check = str(p.get('reader_check', '')).strip()
+            if not label or not points or not role or not check:
+                raise ValidationError(f'outline section {sid!r} paragraph {idx} needs paragraph, key_points, story_role, and reader_check')
+            items.append({'paragraph': label, 'key_points': points, 'story_role': role, 'reader_check': check})
+        cleaned[sid] = items
+    return {'story': story, 'sections': cleaned}
+
+
+def render_section_outline(outline, section_id):
+    paras = (outline.get('sections') or {}).get(section_id) or []
+    if not paras:
+        return ''
+    lines = [f"**Paper story:** {outline.get('story', '')}", '']
+    for idx, p in enumerate(paras, 1):
+        lines.append(f"{idx}. **{p['paragraph']}**")
+        for pt in p['key_points']:
+            lines.append(f"   - {pt}")
+        lines.append(f"   - *Story role:* {p['story_role']}")
+        lines.append(f"   - *Reader & necessity check:* {p['reader_check']}")
+    return '\n'.join(lines)
+
+
+def render_outline_md(outline, spec):
+    lines = ['# Paper Outline', '', '## Story', '', outline.get('story', ''), '']
+    for s in spec['sections']:
+        if s['kind'] != 'generated':
+            continue
+        paras = (outline.get('sections') or {}).get(s['id']) or []
+        if not paras:
+            continue
+        lines.extend([f"## {s['title']} (`{s['id']}`)", ''])
+        for idx, p in enumerate(paras, 1):
+            lines.append(f"{idx}. **{p['paragraph']}**")
+            for pt in p['key_points']:
+                lines.append(f"   - {pt}")
+            lines.append(f"   - *Story role:* {p['story_role']}")
+            lines.append(f"   - *Reader & necessity check:* {p['reader_check']}")
+        lines.append('')
+    return '\n'.join(lines).rstrip() + '\n'
+
+
+def plan_outline(out, steps, *, agent=None):
+    """Plan the paper story and bullet-point paragraph outline for every generated section. Cached by prompt hash."""
+    out = Path(out)
+    spec = load_spec(out / SPEC_FILE)
+    ctx = json.loads((out / CONTEXT).read_text())
+    generated = [s for s in spec['sections'] if s['kind'] == 'generated']
+    section_ids = [s['id'] for s in generated]
+    sections_desc = '\n'.join(
+        f"- `{s['id']}` ({s['title']}, {s['min_words']}-{s.get('max_words', '?')} words): {s['purpose']} Required: {'; '.join(s['required'])}"
+        for s in generated
+    )
+    input_names = ('goal', 'glossary', 'gaps', 'derivation', 'method_text', 'experiments_summary')
+    inputs = '\n\n'.join(f"### {name}\n{_render_input(name, ctx, out, [])}" for name in input_names)
+    prompt = (PROMPTS / 'outline.md').read_text().format(sections=sections_desc, inputs=inputs)
+    result = steps.run('report_outline', f'outline_{exp_hash(prompt)}', prompt,
+                       lambda raw: validate_outline(raw, section_ids), agent=agent)
+    rep._write(out / OUTLINE_JSON, result)
+    _atomic_write(out / OUTLINE_MD, render_outline_md(result, spec).encode())
+    return result
+
+
+def section_prompt(section, ctx, out, written, retry_note='', outline=None):
+    parts = [f"### {name}\n{_render_input(name, ctx, out, written)}" for name in section.get('inputs', [])]
+    if outline is None and (Path(out) / OUTLINE_JSON).exists():
+        outline = json.loads((Path(out) / OUTLINE_JSON).read_text())
+    if outline:
+        sec_outline = render_section_outline(outline, section['id'])
+        if sec_outline:
+            parts.append(f"### Section outline\n{sec_outline}")
+    inputs = '\n\n'.join(parts)
     retry = f'\n## Your previous attempt was rejected\n{retry_note}\nFix exactly this and keep everything else.\n' if retry_note else ''
     max_words_line = f"\nMaximum length: {section['max_words']} words (be concise; do not exceed this)." if section.get('max_words') else ''
     return (PROMPTS / 'section.md').read_text().format(
@@ -185,7 +277,7 @@ def polish_prompt(section, draft, retry_note='', glossary=''):
         required='\n'.join(f'- {r}' for r in section['required']), glossary=glossary_block, retry=retry, draft=draft)
 
 
-def write_sections(out, steps, *, only=None, attempts=2, polish=False, polish_agent=None):
+def write_sections(out, steps, *, only=None, attempts=2, polish=False, polish_agent=None, outline=False, outline_data=None):
     """Write every generated section (or `only` ids). Returns {section id: words}. Cached by input hash."""
     out = Path(out)
     spec = load_spec(out / SPEC_FILE)
@@ -193,6 +285,13 @@ def write_sections(out, steps, *, only=None, attempts=2, polish=False, polish_ag
     text = (out / rep.REPORT).read_text()
     written, counts = [], {}
     generated = [s for s in spec['sections'] if s['kind'] == 'generated']
+    active_outline = None
+    if outline_data is not None:
+        active_outline = validate_outline(outline_data, [s['id'] for s in generated])
+        rep._write(out / OUTLINE_JSON, active_outline)
+        _atomic_write(out / OUTLINE_MD, render_outline_md(active_outline, spec).encode())
+    elif outline:
+        active_outline = plan_outline(out, steps)
     ordered = [s for s in generated if not s.get('write_last')] + [s for s in generated if s.get('write_last')]
     for section in ordered:
         sid = section['id']
@@ -203,7 +302,7 @@ def write_sections(out, steps, *, only=None, attempts=2, polish=False, polish_ag
             continue
         retry_note, body, inputs_text = '', None, ''
         for attempt in range(attempts):
-            prompt, inputs_text = section_prompt(section, ctx, out, written, retry_note)
+            prompt, inputs_text = section_prompt(section, ctx, out, written, retry_note, outline=active_outline)
             step = f"{sid}_{exp_hash(prompt)}"
             try:
                 body = steps.run('report_section', step, prompt, lambda raw: validate_section(raw, section, ctx, inputs_text))
