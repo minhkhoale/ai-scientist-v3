@@ -102,6 +102,7 @@ def test_numbers_and_ids_from_the_inputs_are_accepted(tmp_path):
     body = ' '.join(['w'] * 300) + ' The window uses K=8 and gap G1 and experiment X2 cites [L1a2b3c4d].'
     paper.write_sections(out, steps(out, [], body=body), only=['related'])
     assert '[L1a2b3c4d]' in (out / report.REPORT).read_text()
+    assert paper._strip_ids('Total budget is 1,048 GPU-hours across 3 seeds.') == 'Total budget is 1,048 GPU-hours across  seeds.'
 
 
 def test_results_update_still_works_after_writing(tmp_path):
