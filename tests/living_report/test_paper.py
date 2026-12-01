@@ -26,6 +26,12 @@ def role(calls, body=None, covers=None, review=None):
         calls.append(name)
         if name == 'report_review':
             return review or {'verdict': 'ok', 'issues': []}
+        if name == 'report_outline':
+            sids = re.findall(r'^- `([^`]+)`', prompt, re.M)
+            return {'story': 'Solve X clearly.', 'sections': {
+                sid: [{'paragraph': f'Beat for {sid}', 'key_points': ['Key point.'],
+                       'story_role': 'Advances the story.', 'reader_check': 'Needed for clarity.'}]
+                for sid in sids}}
         required = [l[2:] for l in prompt.split('Required elements')[1].split('## Rules')[0].splitlines() if l.startswith('- ')]
         words = int(re.search(r'Minimum length: (\d+) words', prompt).group(1))
         return {'markdown': body if body is not None else ' '.join(['word'] * (words + 5)),
@@ -216,6 +222,45 @@ def test_glossary_avoid_terms_are_rejected_by_validation(tmp_path):
     bad_body = ' '.join(['word'] * 180) + ' We run one primitive replacement per action.'
     with pytest.raises(ValidationError, match="use canonical term 'denoising step'"):
         paper.write_sections(out, steps(out, [], body=bad_body), only=['abstract'], attempts=1)
+
+
+def test_outline_stage_saves_md_injects_into_section_prompts_and_caches(tmp_path):
+    _, out = make(tmp_path)
+    calls, section_prompts = [], {}
+
+    def run(name, prompt, **kw):
+        calls.append(name)
+        if name == 'report_outline':
+            sids = re.findall(r'^- `([^`]+)`', prompt, re.M)
+            return {
+                'story': 'Our paper bridges reactivity and coherence.',
+                'sections': {
+                    sid: [{
+                        'paragraph': f'Opening beat for {sid}',
+                        'key_points': [f'State the core point of {sid}.'],
+                        'story_role': 'Connects directly to the paper story.',
+                        'reader_check': 'Essential for reader clarity; defer proofs to Appendix A.',
+                    }]
+                    for sid in sids
+                },
+            }
+        title = re.search(r'^Title: (.+)$', prompt, re.M).group(1)
+        section_prompts[title] = prompt
+        required = [l[2:] for l in prompt.split('Required elements')[1].split('## Rules')[0].splitlines() if l.startswith('- ')]
+        words = int(re.search(r'Minimum length: (\d+) words', prompt).group(1))
+        return {'markdown': ' '.join(['word'] * (words + 5)), 'covers': required}
+
+    s = Steps(out / 's', RoleAgent('codex'), run_role_fn=run)
+    paper.write_sections(out, s, only=['introduction'], outline=True)
+    assert calls == ['report_outline', 'report_section']
+    assert (out / paper.OUTLINE_JSON).exists() and (out / paper.OUTLINE_MD).exists()
+    assert 'Our paper bridges reactivity and coherence.' in (out / paper.OUTLINE_MD).read_text()
+    assert '### Section outline' in section_prompts['1. Introduction']
+    assert 'Opening beat for introduction' in section_prompts['1. Introduction']
+    # Resuming costs zero new calls.
+    paper.write_sections(out, s, only=['introduction'], outline=True)
+    assert len(calls) == 2
+
 
 
 
