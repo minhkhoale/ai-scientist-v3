@@ -124,7 +124,7 @@ _LEADING_NUM = re.compile(r'^\d+\.\s*')
 
 
 def _escape_cell(value):
-    return str(value).replace('|', '\\|')
+    return str(value).replace('\\|', '\\Vert ').replace('|', '\\|')
 
 
 def _strip_num(value):
@@ -139,7 +139,7 @@ def render(assessed):
     lines += [f"**Objective.** {assessed['objective']}", '']
     if assessed['notation']:
         def _fmt_sym(sym):
-            s = str(sym).strip()
+            s = _escape_cell(str(sym).strip())
             return s if (s.startswith('$') and s.endswith('$')) else f'${s}$'
         lines += ['**Notation.**', '', '| Symbol | Meaning |', '|---|---|'] + [
             f"| {_fmt_sym(n.get('symbol', ''))} | {_escape_cell(n.get('meaning', ''))} |"
