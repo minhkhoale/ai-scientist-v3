@@ -264,7 +264,7 @@ def _strip_ids(text):
     """Corpus ids, gap/experiment ids and small counting numbers are not measurements."""
     text = _CITATION.sub('', text)
     text = re.sub(r'\b[GXEA]\d+\b', '', text)
-    text = re.sub(r'(?<![\w.])(?:[0-9]|10)(?![\w.%])', '', text)
+    text = re.sub(r'(?<![\w.,])(?:[0-9]|10)(?![\w.%,])', '', text)
     return re.sub(r'\b(?:19|20)\d\d\b', '', text)
 
 
