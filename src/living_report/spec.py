@@ -8,7 +8,7 @@ DEFAULT_SPEC = {'sections': [
     {'id': 'abstract', 'title': 'Abstract', 'kind': 'generated', 'min_words': 150, 'max_words': 260, 'write_last': True,
      'purpose': 'Follow Widom technical-paper style: keep background to 1 sentence, then state the problem, your concrete approach, and main contributions in plain active English, closing with 1-2 clean sentences on what is checked versus PENDING. No internal IDs (T1, X1, G1), no per-experiment hyperparameters/GPU-hours, and no repeating PENDING in every sentence.',
      'required': ['problem', 'approach', 'established versus pending'],
-     'inputs': ['goal', 'glossary', 'gaps', 'experiments_summary', 'previous']},
+     'inputs': ['goal', 'glossary', 'gaps', 'experiments_summary', 'evidence', 'previous']},
     {'id': 'progress', 'title': 'Research objective and progress', 'kind': 'block', 'block': 'progress'},
     {'id': 'introduction', 'title': '1. Introduction', 'kind': 'generated', 'min_words': 350, 'max_words': 750,
      'purpose': 'Follow Widom 5-paragraph introduction structure: (1) what is the problem, (2) why it is interesting and important, (3) why it is hard and why naive approaches fail, (4) why prior work has not solved it (naming the gaps with their gap ids) and how our approach differs, and (5) key components of our approach, what will be measured, and specific limitations/unverified claims. Use a concrete running example if supplied; no full equations or experiment tables.',

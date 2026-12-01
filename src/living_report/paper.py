@@ -119,7 +119,8 @@ def _render_input(name, ctx, out, written):
         return rep._render_experiments(experiments)
     if name == 'experiments_summary':
         return '\n'.join(
-            f"- {e['id']} [{e['status']}] {e['title']}: {e['claim']} (metric: {e['metric']}; budget: {e['cost_gpu_hours']} GPU-h)"
+            f"- {e['id']} [{e['status']}{(' / ' + e['verdict']) if e.get('verdict') else ''}] {e['title']}: "
+            f"{e['claim']} (metric: {e['metric']}; budget: {e['cost_gpu_hours']} GPU-h)"
             for e in experiments) or 'No experiments recorded.'
     if name == 'evidence':
         return rep._render_evidence(evidence) + '\n\n' + '\n'.join(
