@@ -202,7 +202,7 @@ def plan_outline(out, steps, *, agent=None):
         f"- `{s['id']}` ({s['title']}, {s['min_words']}-{s.get('max_words', '?')} words): {s['purpose']} Required: {'; '.join(s['required'])}"
         for s in generated
     )
-    input_names = ('goal', 'glossary', 'gaps', 'derivation', 'method_text', 'experiments_summary')
+    input_names = ('goal', 'glossary', 'gaps', 'corpus', 'derivation', 'method_text', 'experiments_summary')
     inputs = '\n\n'.join(f"### {name}\n{_render_input(name, ctx, out, [])}" for name in input_names)
     prompt = (PROMPTS / 'outline.md').read_text().format(sections=sections_desc, inputs=inputs)
     result = steps.run('report_outline', f'outline_{exp_hash(prompt)}', prompt,
