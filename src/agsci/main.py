@@ -28,7 +28,7 @@ Commands:
   inspect      Build and serve the run inspector web UI: agsci inspect [build|start|dev]
   discover     Identify and verify evidence-grounded research gaps
   propose      Rank research proposals and select ideas for execution
-  workflow     Run the staged research workflow resumably: agsci workflow run|status|approve|sync
+  workflow     Run staged/closed-loop workflows: agsci workflow run|status|approve|sync|task-init|diagnose|loop
   report       Create and update the living research report: agsci report init|result|amend|status|verify
   literature   Build a frozen literature corpus: agsci literature build --help
   review       Review a paper PDF with the OpenAI-backed reviewer: agsci review <paper.pdf> [--output review.json]
