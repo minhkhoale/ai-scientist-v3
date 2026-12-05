@@ -105,7 +105,7 @@ def prepare_evidence(root: Path, *, min_refs: int = 0, max_refs: int | None = No
     status_data.update({k: v for k, v in data.items() if k not in {"grounding_sources", *status_data}})
     statuses = scientific_statuses(status_data)
     write_object(root / "paper_evidence_statuses.json", {"statuses": statuses})
-    packet = {
+    packet: dict[str, Any] = {
         "schema_version": 1,
         "authority": "Context index only; verify claims against the linked scientific artifacts. No new claim is automatically approved.",
         "data_sha256": digest(root / "paper_data.json"),
@@ -245,7 +245,9 @@ def validate_expanded_outline(root: Path) -> None:
         paragraphs = row.get("paragraphs")
         if not isinstance(paragraphs, list) or not paragraphs:
             raise ValueError(f"expanded outline section {section['id']} requires paragraph bullets")
-        used_claims, used_sources, used_citations = set(), set(), set()
+        used_claims: set[str] = set()
+        used_sources: set[str] = set()
+        used_citations: set[str] = set()
         for paragraph in paragraphs:
             if (not isinstance(paragraph, dict)
                     or not isinstance(paragraph.get("key_point"), str) or not paragraph["key_point"].strip()
@@ -340,7 +342,7 @@ def repair_context(root: Path) -> dict[str, Any]:
         feedback_text = feedback_text[:6000] + "…[feedback truncated; full host findings remain authoritative]"
     messages = feedback_text
     starts = list(re.finditer(r"\\section\*?\{([^}]+)\}", text))
-    sections = []
+    sections: list[dict[str, Any]] = []
     for i, match in enumerate(starts):
         end = starts[i + 1].start() if i + 1 < len(starts) else len(text)
         body = text[match.start():end]
@@ -350,7 +352,8 @@ def repair_context(root: Path) -> dict[str, Any]:
         errors_at_lines = [int(x) for x in re.findall(r"(?:line|lines|l\.)\s*([0-9]+)", messages)]
         relevant = match[1].casefold() in messages.casefold() or any(label in messages for label in labels) or any(line <= n <= end_line for n in errors_at_lines)
         sections.append({"title": match[1], "start_line": line, "end_line": end_line, "selected": relevant, "text": body})
-    selected, budget = [], 8000
+    selected: list[dict[str, Any]] = []
+    budget = 8000
     for section in sections:
         if section["selected"] and budget > 0:
             excerpt = section["text"][:budget]
@@ -371,7 +374,7 @@ def repair_context(root: Path) -> dict[str, Any]:
         outline = read_object(root / "paper_expanded_outline.json")
         outline_sections = [section for section in outline.get("sections", [])
                             if isinstance(section, dict) and section.get("section_id") in relevant_ids]
-    source_ids = []
+    source_ids: list[str] = []
     for section in relevant_plan_sections:
         if isinstance(section, dict):
             source_ids.extend(item for item in section.get("source_ids", []) if isinstance(item, str))

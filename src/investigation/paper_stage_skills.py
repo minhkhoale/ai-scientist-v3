@@ -17,6 +17,7 @@ def skills_for_paper_stage(stage: str, selected: Sequence[str], *, include_revie
     if stage.startswith("paper_review") and "editorial" in stage:
         return ()
     writers = tuple(skill for skill in selected if skill.startswith("write-paper"))
+    needed: tuple[str, ...]
     if "reference" in stage or stage == "postdraft_citation_weave":
         needed = ("retrieve-references", "scientific-evidence")
         if stage == "postdraft_citation_weave":

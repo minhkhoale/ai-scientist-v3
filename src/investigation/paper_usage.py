@@ -237,7 +237,7 @@ def write_report(root: Path) -> dict[str, Any]:
         ledger = metrics / "cost_events.jsonl"
         if ledger.is_symlink():
             raise CostTrackingError("cost ledger must not be a symlink")
-        events = {}
+        events: dict[str, dict[str, Any]] = {}
         invalid = 0
         for raw in _read_json_objects(ledger) if ledger.exists() else []:
             try:

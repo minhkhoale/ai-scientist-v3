@@ -20,6 +20,7 @@ import stat
 import struct
 import subprocess
 import tempfile
+from typing import Any
 import uuid
 import zlib
 
@@ -238,7 +239,7 @@ def apply_mechanical_repairs(root: Path) -> dict:
     repair only requests compilation; host validators must still run.
     No bibliography, TeX, scripts, or validation results are modified.
     """
-    report = {"schema_version": 1, "actions": [], "compile_needed": False}
+    report: dict[str, Any] = {"schema_version": 1, "actions": [], "compile_needed": False}
     with _directory(Path(root)) as root_fd:
         # Refuse an unsafe report destination before attempting any repairs.
         _existing_regular(root_fd, REPORT_NAME)

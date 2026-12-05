@@ -61,7 +61,7 @@ def _dependency(root: Path, name: str, aliases: dict[str, str]) -> tuple[Path, P
 
 def _snapshot(root: Path, names: list[str] | tuple[str, ...], *, required: bool = False,
               aliases: dict[str, str] | None = None) -> dict[str, str | None]:
-    result = {}
+    result: dict[str, str | None] = {}
     total_bytes = 0
 
     def add_file(relative: str, path: Path) -> None:

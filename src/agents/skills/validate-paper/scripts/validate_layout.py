@@ -101,6 +101,8 @@ def render_and_inspect_pages(pdf_path: Path, out_dir: Path, margin_frac: float =
         with Image.open(png).convert("L") as img:
             w, h = img.size
             pixels = img.load()
+            if pixels is None:
+                raise ValueError(f"could not access pixels in {png}")
             # Ink threshold (< 235 grayscale)
             left_x = int(w * margin_frac)
             right_x = int(w * (1.0 - margin_frac))
@@ -116,7 +118,8 @@ def render_and_inspect_pages(pdf_path: Path, out_dir: Path, margin_frac: float =
             for y in range(top_y, bot_y, step):
                 for x in range(0, w, step):
                     total_samples += 1
-                    if pixels[x, y] < 235:
+                    pixel = pixels[x, y]
+                    if isinstance(pixel, int) and pixel < 235:
                         total_ink += 1
                         if x < left_x:
                             left_ink += 1
