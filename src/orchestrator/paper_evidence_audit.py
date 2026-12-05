@@ -122,6 +122,10 @@ _EVIDENCE_SKIP_DIR_NAMES = {
 _EVIDENCE_GENERATED_NAMES = {
     "validation_feedback.json", "validation_feedback.md", "validation_report.json",
     "verification-report.json", ".latest_manifest.lock",
+    "paper_draft_checkpoint.json", "paper_cache_config.json",
+    "paper_cache_references.json", "paper_cache_references_status.json",
+    "paper_cache_plan.json", "paper_cache_plan_status.json",
+    "paper_cache_figures.json", "paper_cache_figures_status.json",
 }
 
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -721,6 +725,8 @@ def _is_generated_audit_artifact(relative_path: Path) -> bool:
     if relative_path.as_posix() in (
         "metrics/cost_events.jsonl",
         "metrics/cost_summary.json",
+        "metrics/paper_stage_usage.json",
+        "metrics/paper_stage_usage.md",
     ):
         return True
     if len(relative_path.parts) != 1:

@@ -41,6 +41,7 @@ _PAGE_BUDGET_KEYS = frozenset(
         "min_last_body_page_fill_ratio",
         "body_columns",
         "exclude_references",
+        "exclude_impact_statement",
     }
 )
 
@@ -58,6 +59,7 @@ class PageBudget:
     min_last_body_page_fill_ratio: float | None = None
     body_columns: int = 1
     exclude_references: bool = False
+    exclude_impact_statement: bool = False
 
     def as_limits(self) -> dict[str, int | float | bool]:
         """Return the mapping shape ``validate_page_budget`` consumes."""
@@ -66,6 +68,8 @@ class PageBudget:
             "body_columns": self.body_columns,
             "exclude_references": self.exclude_references,
         }
+        if self.exclude_impact_statement:
+            limits["exclude_impact_statement"] = True
         if self.min_body_pages is not None:
             limits["min_body_pages"] = self.min_body_pages
         if self.min_last_body_page_fill_ratio is not None:
@@ -130,6 +134,11 @@ def _parse_page_budget(name: str, raw: Any) -> PageBudget | None:
         )
     exclude = raw.get("exclude_references", False)
     _require(isinstance(exclude, bool), name, "page_budget.exclude_references must be a bool")
+    exclude_impact = raw.get("exclude_impact_statement", False)
+    _require(
+        isinstance(exclude_impact, bool), name,
+        "page_budget.exclude_impact_statement must be a bool",
+    )
     minimum = raw.get("min_body_pages")
     _require(
         minimum is None or minimum <= raw["max_body_pages"],
@@ -142,6 +151,7 @@ def _parse_page_budget(name: str, raw: Any) -> PageBudget | None:
         min_last_body_page_fill_ratio=float(ratio) if ratio is not None else None,
         body_columns=int(raw.get("body_columns", 1)),
         exclude_references=exclude,
+        exclude_impact_statement=exclude_impact,
     )
 
 

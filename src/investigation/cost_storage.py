@@ -264,6 +264,16 @@ def _validated_event(
         for field in _V2_EVENT_FIELDS:
             event.pop(field, None)
     event["usage"] = _validated_usage(event.get("usage"))
+    if "input_tokens_basis" in event and (
+        not isinstance(event["input_tokens_basis"], str)
+        or event["input_tokens_basis"] not in {"uncached", "includes_cached"}
+    ):
+        raise CostTrackingError("invalid input_tokens_basis")
+    if "usage_role" in event and (
+        event["usage_role"] != "cost_only" or event["usage"]
+        or event["billing_basis"] not in {"reported", "estimated"}
+    ):
+        raise CostTrackingError("invalid usage_role")
     if "billing" in event:
         try:
             event["billing"] = validated_billing_metadata(event["billing"])
@@ -303,7 +313,36 @@ def _material_event(event: Mapping[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in event.items() if key != "timestamp"}
 
 
+def stage_token_usage(event: Mapping[str, Any]) -> dict[str, int]:
+    """Derive disjoint input counters without changing legacy ledger usage.
+
+    Headless normalized/Claude input is uncached; native Codex and API input
+    includes cache reads. Cache writes stay separate. Reasoning is a subset of
+    output and is deliberately never added to a token total.
+    """
+    usage = dict(event["usage"])
+    basis = event.get("input_tokens_basis")
+    if basis is None:
+        basis = (
+            "includes_cached"
+            if (event["source"] != "headless"
+                and not str(event["source"]).startswith("autoillustrate:"))
+            or (event["agent"] in {"codex", "gemini", "antigravity"}
+                and event.get("pricing_status") is None)
+            else "uncached"
+        )
+    if "input_tokens" in usage:
+        if basis == "uncached":
+            usage["uncached_input_tokens"] = usage["input_tokens"]
+        elif "cached_input_tokens" in usage:
+            difference = usage["input_tokens"] - usage["cached_input_tokens"]
+            if difference >= 0:
+                usage["uncached_input_tokens"] = difference
+    return usage
+
+
 def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
+    usage_scopes = {_event_scope(event) for event in events if event["usage"]}
     reported_total = Decimal(0)
     estimated_total = Decimal(0)
     estimated_events = 0
@@ -347,6 +386,9 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
                     "estimated_events": 0,
                     "usage_only_events": 0,
                     "unknown_events": 0,
+                    **({"usage": {}, "unreported_usage_events": 0,
+                        "unreported_usage_fields": {}}
+                       if grouping == "by_stage" else {}),
                 },
             )
             group["reported_cost_usd"] += reported
@@ -355,6 +397,24 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             group["estimated_events"] += event["billing_basis"] == "estimated"
             group["usage_only_events"] += event["billing_basis"] == "usage_only"
             group["unknown_events"] += event["billing_basis"] == "unknown"
+            # Older split-model ledgers predate usage_role. Their mixed-model
+            # cost row shares a scope with the actual per-model usage rows.
+            cost_only = event.get("usage_role") == "cost_only" or (
+                not event["usage"] and event["source"] == "headless"
+                and event["model"] == "mixed"
+                and event["billing_basis"] in {"reported", "estimated"}
+                and _event_scope(event) in usage_scopes
+            )
+            if grouping == "by_stage" and not cost_only:
+                stage_usage = stage_token_usage(event)
+                for key, value in stage_usage.items():
+                    group["usage"][key] = group["usage"].get(key, 0) + value
+                group["unreported_usage_events"] += "output_tokens" not in stage_usage
+                for key in ("uncached_input_tokens", "cached_input_tokens", "output_tokens",
+                            "reasoning_output_tokens", "cache_creation_input_tokens"):
+                    if key not in stage_usage:
+                        missing = group["unreported_usage_fields"]
+                        missing[key] = missing.get(key, 0) + 1
     result = {
         "schema_version": SCHEMA_VERSION,
         "updated_at": _utc_timestamp(),

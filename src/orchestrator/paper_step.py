@@ -151,6 +151,33 @@ VERIFICATION_SUMMARY_KEYS = (
     "dangling_references",
     "manifests_checked",
 )
+def _local_tinytex_input_roots() -> tuple[Path, ...]:
+    """Trust only fixed TinyTeX installs, including the account's lexical home.
+
+    HOME may be redirected by the agent host. The OS account home still owns
+    the local TeX installation; neither PATH nor arbitrary home contents grant
+    dependency access. Keep lexical and resolved aliases for recorder paths.
+    """
+    homes = [Path.home()]
+    try:
+        import pwd
+
+        homes.append(Path(pwd.getpwuid(os.getuid()).pw_dir))
+    except (ImportError, KeyError):
+        pass
+    roots: list[Path] = []
+    for home in homes:
+        if not home.is_absolute():
+            continue
+        root = home / ".TinyTeX"
+        roots.append(root)
+        try:
+            roots.append(root.resolve())
+        except (OSError, RuntimeError):
+            pass
+    return tuple(dict.fromkeys(roots))
+
+
 LATEX_SYSTEM_INPUT_ROOTS = tuple(
     Path(path)
     for path in (
@@ -166,7 +193,7 @@ LATEX_SYSTEM_INPUT_ROOTS = tuple(
         "/var/lib/texmf",
         "/nix/store",
     )
-)
+) + _local_tinytex_input_roots()
 CONTAINER_CLEAN_ENV_COMMAND = [
     "sh",
     "-c",
@@ -1166,26 +1193,33 @@ def _is_watermark_text_line(line: str) -> bool:
     return normalized in re.sub(r"[^A-Za-z]", "", WATERMARK_TEXT).casefold()
 
 
-def reference_page_has_body_prefix(page_text: str) -> bool:
+def _section_prefix_lines(prefix: str, *, running_title: str | None = None) -> list[str]:
+    """Keep content before a heading, allowing one exact leading running header."""
+    # PDF extraction can put the overlay before the running header. Remove
+    # watermark fragments first so the exact header is still recognizable.
+    lines = [
+        line.strip() for line in prefix.splitlines()
+        if re.search(r"[A-Za-z]", line) and not _is_watermark_text_line(line)
+    ]
+    if running_title and lines and " ".join(lines[0].split()) == running_title:
+        lines = lines[1:]
+    return lines
+
+
+def reference_page_has_body_prefix(page_text: str, *, running_title: str | None = None) -> bool:
     """Heuristically detect substantive body text before a references heading on the same page."""
     match = REFERENCE_HEADING_RE.search(page_text)
     if match is None:
         return False
 
-    prefix = page_text[: match.start()]
-    meaningful_lines: list[str] = []
-    for raw_line in prefix.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        if not re.search(r"[A-Za-z]", line):
-            continue
-        if _is_watermark_text_line(line):
-            continue
-        meaningful_lines.append(line)
+    meaningful_lines = _section_prefix_lines(page_text[: match.start()], running_title=running_title)
 
     if not meaningful_lines:
         return False
+    if running_title is not None:
+        # Once the known header is accounted for, even a short remaining line
+        # may be main-body content; do not hide it behind the old heuristic.
+        return True
     if len(meaningful_lines) >= 2:
         return True
 
@@ -1247,11 +1281,19 @@ def validate_page_budget(
     )
     max_body_pages = int(budget["max_body_pages"])
     exclude_references = bool(budget.get("exclude_references", False))
+    exclude_impact = bool(budget.get("exclude_impact_statement", False))
+    # Plain macro text is independently comparable with extracted PDF text. If
+    # formatting/macros prevent an exact match, keep the prefix conservatively.
+    title_match = re.search(r"\\icmltitlerunning\s*\{([^{}\\]*)\}", _strip_tex_comments(tex_text))
+    running_title = " ".join(title_match[1].split()) if title_match else None
 
     report["min_body_pages"] = min_body_pages
     report["min_last_body_page_fill_ratio"] = min_last_body_page_fill_ratio
     report["max_body_pages"] = max_body_pages
     report["exclude_references"] = exclude_references
+    if exclude_impact:
+        report["exclude_impact_statement"] = True
+        report["impact_statement_start_page"] = None
 
     if exclude_references:
         if reference_start_page is None:
@@ -1265,10 +1307,44 @@ def validate_page_budget(
         else:
             reference_page_text = page_texts[reference_start_page - 1]
             raw_body_pages = max(reference_start_page - 1, 0)
-            if reference_page_has_body_prefix(reference_page_text):
+            if reference_page_has_body_prefix(reference_page_text, running_title=running_title):
                 raw_body_pages += 1
     else:
         raw_body_pages = total_pages
+
+    if exclude_impact:
+        impact_heading_re = re.compile(r"^\s*Impact\s+Statement\s*$", re.IGNORECASE | re.MULTILINE)
+        for page_number, page_text in enumerate(page_texts, start=1):
+            if reference_start_page is not None and page_number > reference_start_page:
+                break
+            impact_match = impact_heading_re.search(page_text)
+            if impact_match is None:
+                continue
+            report["impact_statement_start_page"] = page_number
+            impact_prefix = _section_prefix_lines(
+                page_text[:impact_match.start()], running_title=running_title,
+            )
+            # Require both ends of the excluded region to be fresh pages.
+            # A prefix at either boundary may contain actual main-body content.
+            reference_prefix = None
+            if reference_start_page is not None:
+                reference_text = page_texts[reference_start_page - 1]
+                reference_match = REFERENCE_HEADING_RE.search(reference_text)
+                assert reference_match is not None
+                reference_prefix = _section_prefix_lines(
+                    reference_text[:reference_match.start()], running_title=running_title,
+                )
+            if (
+                impact_prefix or not exclude_references or reference_start_page is None
+                or reference_start_page <= page_number or reference_prefix
+            ):
+                report["errors"].append(
+                    f"{paper_format} cannot exclude Impact Statement: it and References must "
+                    "start on independently detectable fresh pages without body prefixes"
+                )
+            else:
+                raw_body_pages = page_number - 1
+            break
 
     body_pages = raw_body_pages
     last_body_page_number = raw_body_pages if raw_body_pages > 0 else None

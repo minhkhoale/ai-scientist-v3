@@ -11,6 +11,12 @@ Generate `paper.tex` and `claims_grounding.json` from grounded artifacts only.
 - Need concise publication-style output with reproducible claims.
 
 # What to do
+0. Build a manuscript-specific style blueprint before drafting or editing:
+- Identify two or three strong published exemplars: normally one close to the paper's topic and one especially useful for empirical storytelling or figure design. Add a broader ML exemplar only when the first two leave a concrete gap.
+- Prefer peer-reviewed papers and stable publisher, proceedings, OpenReview, arXiv, or author-hosted sources. Inspect each selected paper's title, abstract, opening, method explanation, main figures and captions, results narrative, and limitations. If full text is unavailable, record exactly which parts could not be inspected.
+- Save the titles, authors, venue/year, stable source links, inspected sections, useful transferable techniques, and a concise blueprint in `style_reference_notes.md` in the manuscript workspace before drafting/editing. If web access is unavailable, use credible supplied references and record that limitation; never invent a source or URL.
+- Choose one primary exemplar and at most two complementary exemplars. Translate structural and explanatory techniques into original prose and figures grounded only in this manuscript's evidence. Do not copy wording, claims, methods, data, or figure designs, and do not use style references as evidence.
+- Explicitly subordinate stylistic choices to scientific accuracy, claim provenance, venue requirements, anonymization, and the distinction among proved results, preregistered results, failures, and post-hoc analyses.
 1. Read:
 - `results_readme.md` — campaign-level overview of all tasks, variants, and where to find results. Use this to understand the full scope of the campaign beyond the primary task passed via `--task-dir`.
 - `paper_data.json` — pre-computed per-variant statistics and grounding sources

@@ -1,0 +1,15 @@
+name: icml
+brief: src/templates/paper_venues/icml.md
+author_block: null
+template_dir: templates/icml
+latex_markers:
+  - '\\usepackage\{icml2027\}'
+  - '\\icmltitle\{'
+page_budget:
+  min_body_pages: 8
+  max_body_pages: 8
+  min_last_body_page_fill_ratio: 0.75
+  body_columns: 2
+  exclude_references: true
+  exclude_impact_statement: true
+checks: []

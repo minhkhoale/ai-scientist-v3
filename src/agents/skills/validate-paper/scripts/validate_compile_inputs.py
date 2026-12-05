@@ -18,6 +18,33 @@ AGENT_SKILL_DIR_PREFIXES = (
     (".gemini", "skills"),
     (".pi", "agent", "skills"),
 )
+def _local_tinytex_input_roots() -> tuple[Path, ...]:
+    """Trust only fixed TinyTeX installs, including the account's lexical home.
+
+    HOME may be redirected by the agent host. The OS account home still owns
+    the local TeX installation; neither PATH nor arbitrary home contents grant
+    dependency access. Keep lexical and resolved aliases for recorder paths.
+    """
+    homes = [Path.home()]
+    try:
+        import pwd
+
+        homes.append(Path(pwd.getpwuid(os.getuid()).pw_dir))
+    except (ImportError, KeyError):
+        pass
+    roots: list[Path] = []
+    for home in homes:
+        if not home.is_absolute():
+            continue
+        root = home / ".TinyTeX"
+        roots.append(root)
+        try:
+            roots.append(root.resolve())
+        except (OSError, RuntimeError):
+            pass
+    return tuple(dict.fromkeys(roots))
+
+
 LATEX_SYSTEM_INPUT_ROOTS = tuple(
     Path(path)
     for path in (
@@ -33,7 +60,7 @@ LATEX_SYSTEM_INPUT_ROOTS = tuple(
         "/var/lib/texmf",
         "/nix/store",
     )
-)
+) + _local_tinytex_input_roots()
 BIBTEX_AUX_DATA_RE = re.compile(r"\\bibdata\s*\{(?P<targets>[^{}]+)\}")
 BIBTEX_AUX_DATA_COMMAND_RE = re.compile(r"\\bibdata(?![A-Za-z@])")
 BIBTEX_AUX_STYLE_RE = re.compile(r"\\bibstyle\s*\{(?P<target>[^{}]+)\}")

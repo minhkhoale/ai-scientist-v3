@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: bash src/scripts/paper_edit.sh [--agent claude|codex|cursor|opencode|gemini|antigravity|pi] [--agent-model <name>] [--reasoning-effort low|medium|high|xhigh] [--task-dir <path>] [--results-dir <path>] [--ablations-dir <path>] [--posthoc-dir <path>] [--final-evaluation-dir <path>|--no-final-evaluation] [--final-outcome-policy qualified_only|allow_not_qualified] [--contract-task-dir <path>] [--investigation-results-dir <path>] [--global-memory-dir <path>] [--output-dir <path>] [--manifest-dir <path>] [--instruct <path>] [--venue-file <path>] [--skills <skill_a,skill_b,...>] [--paper-format <venue>] [--paper-min-refs <n>] [--paper-max-refs <n>] [--paper-max-repair-rounds <n>] [--paper-review-rounds <n>] [--two-stage] [--log-format human|json] [--verbose] [--heartbeat-seconds <n>] [--event-transport direct|wrapper] --edit-paper-dir <path> [--edit-program <path>] [--old-program <path>] [--external-review <path>] [--skip-postdraft-reference-enrichment] [--figure-refresh-mode auto|preserve|refresh] [--reference-mode auto|preserve|refresh] [--containerize] [--container-image <name>] [--container-network <mode>] [--container-auth-root <path>] [--container-env-file <path>]
+# Usage: bash src/scripts/paper_edit.sh [--agent claude|codex|cursor|opencode|gemini|antigravity|pi] [--agent-model <name>] [--reasoning-effort low|medium|high|xhigh] [--task-dir <path>] [--results-dir <path>] [--paper-data <path>] [--ablations-dir <path>] [--posthoc-dir <path>] [--final-evaluation-dir <path>|--no-final-evaluation] [--final-outcome-policy qualified_only|allow_not_qualified] [--contract-task-dir <path>] [--investigation-results-dir <path>] [--global-memory-dir <path>] [--output-dir <path>] [--manifest-dir <path>] [--instruct <path>] [--venue-file <path>] [--skills <skill_a,skill_b,...>] [--paper-format <venue>] [--paper-min-refs <n>] [--paper-max-refs <n>] [--paper-max-repair-rounds <n>] [--paper-review-rounds <n>] [--two-stage] [--paper-workflow compact|legacy] [--resume-after-draft] [--stop-after-outline] [--log-format human|json] [--verbose] [--heartbeat-seconds <n>] [--event-transport direct|wrapper] --edit-paper-dir <path> [--edit-program <path>] [--old-program <path>] [--external-review <path>] [--skip-postdraft-reference-enrichment] [--figure-refresh-mode auto|preserve|refresh] [--reference-mode auto|preserve|refresh] [--containerize] [--container-image <name>] [--container-network <mode>] [--container-auth-root <path>] [--container-env-file <path>]
 
 set -euo pipefail
 
@@ -11,6 +11,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 source "$SCRIPT_DIR/lib/container_agent.sh"
 source "$SCRIPT_DIR/lib/concept_figure.sh"
 source "$SCRIPT_DIR/lib/paper_diagnostics.sh"
+source "$SCRIPT_DIR/lib/paper_workflow.sh"
 source "$SCRIPT_DIR/lib/paper_progress.sh"
 source "$SCRIPT_DIR/lib/paper_figure_quality.sh"
 source "$SCRIPT_DIR/lib/task_pathing.sh"
@@ -24,6 +25,7 @@ AGENT_PROFILE=""
 AGENT_REASONING_EFFORT=""
 TASK_DIR="examples/circpack"
 RESULTS_DIR=""
+PAPER_DATA_PATH=""
 ABLATIONS_DIR=""
 POSTHOC_DIR=""
 FINAL_EVALUATION_DIR=""
@@ -45,6 +47,7 @@ PAPER_MIN_REFS=8
 PAPER_MAX_REFS=15
 PAPER_MAX_REPAIR_ROUNDS=10
 PAPER_REVIEW_ROUNDS=0
+PAPER_WORKFLOW_MODE="${PAPER_WORKFLOW_MODE:-compact}"
 TWO_STAGE=0
 PAPER_LOG_FORMAT="human"
 PAPER_LOG_VERBOSE=0
@@ -60,6 +63,8 @@ FIGURE_REFRESH_MODE="auto"
 REFERENCE_MODE="auto"
 RESOLVED_REFERENCE_MODE=""
 EDIT_MODE=0
+RESUME_AFTER_DRAFT=0
+STOP_AFTER_OUTLINE=0
 EXTERNAL_REVIEW_PATH=""
 EXTERNAL_REVIEW_MAX_BYTES=1048576
 REVISION_REFERENCE_BASELINE_DIR=""
@@ -95,6 +100,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --results-dir|-r)
       RESULTS_DIR="$2"
+      shift 2
+      ;;
+    --paper-data)
+      PAPER_DATA_PATH="$2"
       shift 2
       ;;
     --ablations-dir)
@@ -215,6 +224,18 @@ while [[ $# -gt 0 ]]; do
       REFERENCE_MODE="$2"
       shift 2
       ;;
+    --resume-after-draft)
+      RESUME_AFTER_DRAFT=1
+      shift
+      ;;
+    --stop-after-outline)
+      STOP_AFTER_OUTLINE=1
+      shift
+      ;;
+    --paper-workflow)
+      PAPER_WORKFLOW_MODE="$2"
+      shift 2
+      ;;
     --two-stage)
       TWO_STAGE=1
       shift
@@ -301,6 +322,9 @@ fi
 if [ -n "$FINAL_EVALUATION_DIR" ] && [[ "$FINAL_EVALUATION_DIR" != /* ]]; then
   FINAL_EVALUATION_DIR="$REPO_ROOT/$FINAL_EVALUATION_DIR"
 fi
+if [ -n "$PAPER_DATA_PATH" ] && [[ "$PAPER_DATA_PATH" != /* ]]; then
+  PAPER_DATA_PATH="$REPO_ROOT/$PAPER_DATA_PATH"
+fi
 if [ -n "$CONTRACT_TASK_DIR" ] && [[ "$CONTRACT_TASK_DIR" != /* ]]; then
   CONTRACT_TASK_DIR="$REPO_ROOT/$CONTRACT_TASK_DIR"
 fi
@@ -369,6 +393,17 @@ elif [ -z "$INSTRUCT_PATH" ]; then
     INSTRUCT_PATH="$REPO_ROOT/src/prompts/paper_edit.md"
   fi
 fi
+case "$PAPER_WORKFLOW_MODE" in
+  compact|legacy) ;;
+  *) echo "--paper-workflow must be compact or legacy" >&2; exit 2 ;;
+esac
+# External review uses its existing isolated revision contract.
+if [ -n "$EXTERNAL_REVIEW_PATH" ]; then PAPER_WORKFLOW_MODE=legacy; fi
+if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+  # Exactly one final global review by default, after deterministic validation.
+  if [ "$PAPER_REVIEW_ROUNDS" -eq 0 ]; then PAPER_REVIEW_ROUNDS=1; fi
+fi
+export PAPER_WORKFLOW_MODE
 REFERENCE_QUERY_PLAN_INSTRUCT_PATH="$REPO_ROOT/src/prompts/reference_query_plan_edit.md"
 PAPER_REFERENCE_GAPS_INSTRUCT_PATH="$REPO_ROOT/src/prompts/paper_reference_gaps.md"
 POSTDRAFT_REFERENCE_QUERY_PLAN_INSTRUCT_PATH="$REPO_ROOT/src/prompts/reference_query_plan_postdraft.md"
@@ -581,8 +616,8 @@ if ! [[ "$EXTERNAL_REVIEW_MAX_BYTES" =~ ^[0-9]+$ ]] ||
 fi
 if [ -n "$EXTERNAL_REVIEW_PATH" ]; then
   stage_external_review_feedback
-  if [ "$CONTAINERIZE" -ne 1 ]; then
-    echo "--external-review requires --containerize" >&2
+  if [ "$CONTAINERIZE" -ne 1 ] && [ "${ALLOW_HOST_EXTERNAL_REVIEW:-0}" != "1" ]; then
+    echo "--external-review requires --containerize (or set ALLOW_HOST_EXTERNAL_REVIEW=1 for host-native clusters)" >&2
     exit 1
   fi
 fi
@@ -632,6 +667,10 @@ if [ ! -f "$INSTRUCT_PATH" ]; then
 fi
 if [ -n "$EDIT_PAPER_DIR" ] && [ ! -d "$EDIT_PAPER_DIR" ]; then
   echo "Missing edit paper directory: $EDIT_PAPER_DIR" >&2
+  exit 1
+fi
+if [ -n "$PAPER_DATA_PATH" ] && [ ! -f "$PAPER_DATA_PATH" ]; then
+  echo "Missing paper data file: $PAPER_DATA_PATH" >&2
   exit 1
 fi
 # Resolve --paper-format against the venue catalog (configs/venue/<name>.yaml);
@@ -891,9 +930,20 @@ if [ -z "$OUTPUT_DIR" ]; then
   OUTPUT_DIR="$RESULTS_DIR/paper/edit_${TIMESTAMP}"
 fi
 reject_nested_output_dir "$EDIT_PAPER_DIR" "$OUTPUT_DIR"
-if [ -e "$OUTPUT_DIR" ]; then
+if [ -e "$OUTPUT_DIR" ] && [ "$RESUME_AFTER_DRAFT" -ne 1 ]; then
   echo "Paper output directory already exists: $OUTPUT_DIR" >&2
   exit 1
+fi
+if [ "$RESUME_AFTER_DRAFT" -eq 1 ]; then
+  if [ "$PAPER_WORKFLOW_MODE" != compact ] || [ "$AGENT" != codex ] || [ "$TWO_STAGE" -ne 0 ] || [ -n "$POSTHOC_DIR" ] || [ -n "$EXTERNAL_REVIEW_PATH" ]; then
+    echo "--resume-after-draft requires compact Codex mode without strategy/posthoc/external-review stages" >&2
+    exit 1
+  fi
+  PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON_BIN" -m src.orchestrator.paper_draft_checkpoint verify --root "$OUTPUT_DIR"
+fi
+if [ "$STOP_AFTER_OUTLINE" -eq 1 ] && { [ "$PAPER_WORKFLOW_MODE" != compact ] || [ "$RESUME_AFTER_DRAFT" -eq 1 ]; }; then
+  echo "--stop-after-outline requires a fresh compact workflow" >&2
+  exit 2
 fi
 mkdir -p "$OUTPUT_DIR/figures"
 paper_progress_initialize
@@ -917,20 +967,27 @@ elif [ -f "$RESULTS_DIR/README.md" ]; then
 elif [ -f "$SOURCE_RESULTS_DIR/README.md" ]; then
   cp "$SOURCE_RESULTS_DIR/README.md" "$OUTPUT_DIR/results_readme.md"
 fi
+PAPER_AGGREGATED_DIR=""
+PAPER_EXTRA_TASKS_DIR=""
 if [ -n "$ABLATIONS_DIR" ] && [ -d "$ABLATIONS_DIR/aggregated" ]; then
+  PAPER_AGGREGATED_DIR="$ABLATIONS_DIR/aggregated"
   ensure_workspace_dir_alias "$REPO_ROOT" "$OUTPUT_DIR" "aggregated" "$ABLATIONS_DIR/aggregated" >/dev/null
 elif [ -d "$RESULTS_DIR/aggregated" ]; then
+  PAPER_AGGREGATED_DIR="$RESULTS_DIR/aggregated"
   ensure_workspace_dir_alias "$REPO_ROOT" "$OUTPUT_DIR" "aggregated" "$RESULTS_DIR/aggregated" >/dev/null
 elif [ -d "$SOURCE_RESULTS_DIR/aggregated" ]; then
+  PAPER_AGGREGATED_DIR="$SOURCE_RESULTS_DIR/aggregated"
   ensure_workspace_dir_alias "$REPO_ROOT" "$OUTPUT_DIR" "aggregated" "$SOURCE_RESULTS_DIR/aggregated" >/dev/null
 fi
 if [ -n "$ABLATIONS_DIR" ] && [ -d "$ABLATIONS_DIR/extra_tasks" ]; then
+  PAPER_EXTRA_TASKS_DIR="$ABLATIONS_DIR/extra_tasks"
   ensure_workspace_dir_alias "$REPO_ROOT" "$OUTPUT_DIR" "extra_tasks" "$ABLATIONS_DIR/extra_tasks" >/dev/null
 elif [ -d "$RESULTS_DIR/extra_tasks" ]; then
+  PAPER_EXTRA_TASKS_DIR="$RESULTS_DIR/extra_tasks"
   ensure_workspace_dir_alias "$REPO_ROOT" "$OUTPUT_DIR" "extra_tasks" "$RESULTS_DIR/extra_tasks" >/dev/null
 fi
 
-"$PYTHON_BIN" - "$REPO_ROOT" "$TASK_DIR" "$RESULTS_DIR" "$GLOBAL_MEMORY_DIR" "$SOURCE_RESULTS_DIR" "$OUTPUT_DIR" "$PAPER_MIN_REFS" "$PAPER_MAX_REFS" "$PAPER_PROFILE" "$FINAL_EVALUATION_DIR" "$FINAL_EVALUATION_MODE" "$CONTRACT_TASK_DIR" "$INVESTIGATION_RESULTS_DIR" "$ABLATIONS_DIR" "$FINAL_OUTCOME_POLICY" <<'PY'
+"$PYTHON_BIN" - "$REPO_ROOT" "$TASK_DIR" "$RESULTS_DIR" "$GLOBAL_MEMORY_DIR" "$SOURCE_RESULTS_DIR" "$OUTPUT_DIR" "$PAPER_MIN_REFS" "$PAPER_MAX_REFS" "$PAPER_PROFILE" "$FINAL_EVALUATION_DIR" "$FINAL_EVALUATION_MODE" "$CONTRACT_TASK_DIR" "$INVESTIGATION_RESULTS_DIR" "$ABLATIONS_DIR" "$FINAL_OUTCOME_POLICY" "$PAPER_DATA_PATH" <<'PY'
 import json
 import subprocess
 import sys
@@ -951,6 +1008,7 @@ contract_task_dir = Path(sys.argv[12]) if sys.argv[12] else None
 investigation_results_dir = Path(sys.argv[13]) if sys.argv[13] else None
 ablations_dir = Path(sys.argv[14]) if sys.argv[14] else None
 final_outcome_policy = sys.argv[15]
+paper_data_override = Path(sys.argv[16]).expanduser().resolve() if sys.argv[16] else None
 
 sys.path.insert(0, str(script_dir))
 
@@ -961,17 +1019,22 @@ from src.orchestrator.paper_data import (  # noqa: E402
 )
 from src.orchestrator import state as state_store  # noqa: E402
 
-paper_data = build_paper_data(
-    source_results_dir,
-    paper_profile=paper_profile,
-    ablations_dir=ablations_dir,
-    final_evaluation_dir=final_evaluation_dir,
-    task_dir=contract_task_dir,
-    investigation_results_dir=investigation_results_dir,
-    final_evaluation_mode=FinalEvaluationMode(final_evaluation_mode),
-    final_outcome_policy=final_outcome_policy,
-)
-if int(paper_data["totals"]["evaluated_programs"]) <= 0 and not paper_data.get("downstream_study"):
+if paper_data_override is not None:
+    paper_data = json.loads(paper_data_override.read_text(encoding="utf-8"))
+    if not isinstance(paper_data, dict) or not isinstance(paper_data.get("grounding_sources"), dict):
+        raise SystemExit("--paper-data must contain a JSON object with a grounding_sources object.")
+else:
+    paper_data = build_paper_data(
+        source_results_dir,
+        paper_profile=paper_profile,
+        ablations_dir=ablations_dir,
+        final_evaluation_dir=final_evaluation_dir,
+        task_dir=contract_task_dir,
+        investigation_results_dir=investigation_results_dir,
+        final_evaluation_mode=FinalEvaluationMode(final_evaluation_mode),
+        final_outcome_policy=final_outcome_policy,
+    )
+if paper_data_override is None and int(paper_data["totals"]["evaluated_programs"]) <= 0 and not paper_data.get("downstream_study"):
     raise SystemExit("No evaluated programs found in results directory; cannot write paper.")
 
 state_store.ensure_histories(campaign_results_dir)
@@ -1184,6 +1247,15 @@ for name in (
     "figure_manifest.json",
     "paper_strategy.md",
     "paper_strategy.json",
+    "style_reference_notes.md",
+    "paper_plan.json",
+    "paper_plan_frozen.json",
+    "paper_evidence.json",
+    "paper_evidence_sources.json",
+    "paper_evidence_statuses.json",
+    "paper_cache_references.json",
+    "paper_cache_plan.json",
+    "paper_cache_figures.json",
     "paper_authors.tex",
     "VENUE.md",
 ):
@@ -1431,7 +1503,7 @@ PY
 resolve_reference_mode
 trap cleanup_revision_reference_baseline EXIT
 prepare_revision_reference_baseline
-seed_edit_workspace
+if [ "$RESUME_AFTER_DRAFT" -ne 1 ]; then seed_edit_workspace; fi
 "$PYTHON_BIN" - "$REPO_ROOT" "$OUTPUT_DIR" "${INVESTIGATION_RESULTS_DIR:-$SOURCE_RESULTS_DIR}" <<'PY'
 import json
 import sys
@@ -1480,11 +1552,12 @@ stage_paper_skills() {
   local selected_skills_csv="$1"
   local main_prompt_path="$2"
   local include_review_skill="$3"
+  local skill_stage="${4:-all}"
   stage_venue_file "$VENUE_SOURCE_PATH" "$PAPER_FORMAT" "$PAPER_MIN_REFS" "$PAPER_MAX_REFS"
   stage_author_block_file "$PAPER_FORMAT"
   (
     cd "$OUTPUT_DIR"
-    "$PYTHON_BIN" - "$REPO_ROOT" "$FORMATTED_SKILLS_REL_DIR" "$RESULTS_DIR" "$GLOBAL_MEMORY_DIR" "$PAPER_MIN_REFS" "$PAPER_MAX_REFS" "$PAPER_FORMAT" "$selected_skills_csv" "$main_prompt_path" "$PAPER_REVIEW_ROUNDS" "$include_review_skill" <<'PY'
+    "$PYTHON_BIN" - "$REPO_ROOT" "$FORMATTED_SKILLS_REL_DIR" "$RESULTS_DIR" "$GLOBAL_MEMORY_DIR" "$PAPER_MIN_REFS" "$PAPER_MAX_REFS" "$PAPER_FORMAT" "$selected_skills_csv" "$main_prompt_path" "$PAPER_REVIEW_ROUNDS" "$include_review_skill" "$skill_stage" <<'PY'
 import json
 import os
 import shutil
@@ -1530,6 +1603,10 @@ writer_skill = paper_writer_skill(selected_skills)
 staged_skill_names = list(selected_skills)
 if include_review_skill and "review-paper" not in staged_skill_names:
     staged_skill_names.append("review-paper")
+if os.environ.get("PAPER_WORKFLOW_MODE") == "compact" and sys.argv[12] != "all":
+    from src.investigation.paper_stage_skills import skills_for_paper_stage
+    staged_skill_names = list(skills_for_paper_stage(sys.argv[12], selected_skills, include_review=include_review_skill))
+
 selected_skill_set = set(staged_skill_names)
 formatted_skills_dir.mkdir(parents=True, exist_ok=True)
 available_skill_names = {entry.name for entry in skills_src.iterdir() if entry.is_dir()}
@@ -1668,6 +1745,10 @@ extra = {
     "PAPER_EDIT_CONTEXT_JSON_PATH": "./paper_edit_context.json",
 }
 extra.update(paper_workspace_context_replacements(Path(".")))
+if os.environ.get("PAPER_WORKFLOW_MODE") == "compact":
+    from src.orchestrator.paper_workflow import compact_replacements
+    extra = compact_replacements(extra)
+
 
 for skill_name in staged_skill_names:
     src_dir = skills_src / skill_name
@@ -1680,7 +1761,8 @@ for skill_name in staged_skill_names:
         rendered = load_instructions(src_skill, task_dir_display, results_dir_display, extra)
         (dst_dir / "SKILL.md").write_text(rendered, encoding="utf-8")
 
-watermark_staged_templates(formatted_skills_dir / writer_skill)
+if writer_skill in staged_skill_names:
+    watermark_staged_templates(formatted_skills_dir / writer_skill)
 
 # Copy format-specific TeX support files to the paper workspace root so pdflatex finds them.
 # Keep paper.tex in the template directory; the writer uses it as a scaffold, not as an output.
@@ -1951,6 +2033,9 @@ extra = {
     "PAPER_EDIT_CONTEXT_JSON_PATH": "./paper_edit_context.json",
 }
 extra.update(paper_workspace_context_replacements(Path(".")))
+if os.environ.get("PAPER_WORKFLOW_MODE") == "compact":
+    from src.orchestrator.paper_workflow import compact_replacements
+    extra = compact_replacements(extra)
 
 prompt = load_instructions(instruct_path, task_dir_display, results_dir_display, extra)
 print(prompt)
@@ -1974,6 +2059,9 @@ run_prompt_stage() {
   local agent_prompt_file=""
   local cost_invocation="paper-edit:${TIMESTAMP}:${stage_name}:${log_path##*/}"
 
+  if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+    stage_paper_skills "$CURRENT_SELECTED_PAPER_SKILLS" "$CURRENT_PAPER_INSTRUCT_PATH" "$INCLUDE_REVIEW_SKILL" "$stage_name" || return $?
+  fi
   if ! write_agent_prompt_file "$prompt_path" "$prompt_text"; then
     echo "[paper_edit.sh] failed to stage prompt for '$stage_name': $prompt_path" >&2
     return 1
@@ -2037,6 +2125,7 @@ run_prompt_stage() {
     "$PYTHON_BIN" "$log_path" "$stage_name" \
     "$cost_invocation" \
     "$(headless_cost_status "$stage_agent_exit_code" "$INTERRUPTED")"
+  paper_workflow_usage || echo "[paper] stage usage report unavailable" >&2
   ACTIVE_COST_LOG=""
   ACTIVE_COST_STAGE=""
   ACTIVE_COST_INVOCATION=""
@@ -2269,6 +2358,7 @@ cleanup_run_processes() {
     record_headless_cost_log \
       "$PYTHON_BIN" "$ACTIVE_COST_LOG" "$ACTIVE_COST_STAGE" \
       "$ACTIVE_COST_INVOCATION" interrupted
+    paper_workflow_usage || echo "[paper] stage usage report unavailable" >&2
     ACTIVE_COST_LOG=""
     ACTIVE_COST_STAGE=""
     ACTIVE_COST_INVOCATION=""
@@ -3334,11 +3424,16 @@ print(f"[paper_edit.sh] paper strategy ok: {strategy_json}")
 PY
 }
 
-if [ "$RESOLVED_REFERENCE_MODE" = "preserve" ]; then
+initialize_paper_artifact_cache
+if [ "$RESOLVED_REFERENCE_MODE" = "preserve" ] || reuse_paper_artifact references; then
   paper_gate_start references phase=revision
-  paper_gate_finish references skipped reason=preserved
-  echo "[paper_edit.sh] reference mode: preserve"
-  echo "[paper_edit.sh] reusing seeded references from edit paper directory"
+  if [ "$RESOLVED_REFERENCE_MODE" = preserve ]; then
+    paper_gate_finish references skipped reason=preserved
+    echo "[paper_edit.sh] reusing seeded references from edit paper directory"
+  else
+    paper_gate_finish references skipped reason=validated_cache
+    echo "[paper_edit.sh] reusing locally validated reference artifacts"
+  fi
 else
   reference_query_plan_repair_round=0
   while true; do
@@ -3408,6 +3503,8 @@ else
     exit "$retrieval_rc"
   fi
 fi
+
+record_paper_artifact references
 
 if [ "$TWO_STAGE" -eq 1 ]; then
   strategy_repair_round=0
@@ -3813,6 +3910,9 @@ cleanup_readonly_paper_audit_workspace() {
 }
 
 prepare_readonly_paper_audit_workspace() {
+  if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+    stage_paper_skills "$CURRENT_SELECTED_PAPER_SKILLS" "$CURRENT_PAPER_INSTRUCT_PATH" "$INCLUDE_REVIEW_SKILL" paper_evidence_audit || return $?
+  fi
   local workspace_tag="$1"
   local output_variable="$2"
   local readonly_dir=""
@@ -3886,8 +3986,8 @@ run_readonly_evidence_audit_stage() {
   local cost_invocation="paper-edit-readonly:${TIMESTAMP}:${stage_name}:${log_path##*/}"
   agent_prompt_file="$(basename "$prompt_path")"
 
-  if [ "$CONTAINERIZE" -ne 1 ]; then
-    echo "[paper_edit.sh] evidence audit read-only stage requires --containerize" >&2
+  if [ "$CONTAINERIZE" -ne 1 ] && [ "$AGENT" != codex ]; then
+    echo "[paper_edit.sh] evidence audit requires --containerize or the native read-only Codex driver" >&2
     return 1
   fi
   if ! agent_prompt_file_matches_text "$stage_work_dir/$agent_prompt_file" "$prompt_text"; then
@@ -3907,11 +4007,15 @@ run_readonly_evidence_audit_stage() {
     exec 3>&-
     export AGENT_WORKDIR_READONLY=1
     unset AGENT_CONTAINER_SESSION_NAME
+    if [ "$CONTAINERIZE" -ne 1 ]; then
+      run_native_readonly_codex "$prompt_text" "$AGENT_MODEL" "$AGENT_PROFILE" "$stage_work_dir"
+    else
     AGENT_PROMPT_FILE="$agent_prompt_file" \
       run_agent_prompt \
         "$AGENT" "$prompt_text" "$AGENT_MODEL" "$AGENT_PROFILE" \
         "$stage_work_dir" "$CONTAINERIZE" "$CONTAINER_IMAGE" \
         "$CONTAINER_NETWORK" "$CONTAINER_HOME_DIR" "$CONTAINER_ENV_FILE" "$RESULTS_DIR"
+    fi
   ) > "$stage_log_pipe" 2>&1 &
   AGENT_PID=$!
   PAPER_EDIT_AUDIT_LAST_HEARTBEAT_EPOCH="$(date +%s)"
@@ -3928,6 +4032,7 @@ run_readonly_evidence_audit_stage() {
     "$PYTHON_BIN" "$log_path" "$stage_name" \
     "$cost_invocation" \
     "$(headless_cost_status "$stage_agent_exit_code" "$INTERRUPTED")"
+  paper_workflow_usage || echo "[paper] stage usage report unavailable" >&2
   ACTIVE_COST_LOG=""
   ACTIVE_COST_STAGE=""
   ACTIVE_COST_INVOCATION=""
@@ -4178,20 +4283,26 @@ run_paper_review_gate() {
   clear_stale_review_artifacts
 
   while true; do
-    build_paper_review_packet >/dev/null
-    review_prompt="$(render_prompt "$PAPER_REVIEW_INSTRUCT_PATH" "$CURRENT_PAPER_INSTRUCT_PATH")"
+    if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+      write_agent_prompt_file "$REVIEW_PACKET_PATH" \
+        "Editorial review only: check the rendered manuscript for grammar, clarity, flow, terminology, captions, and visible formatting. The expanded outline has already passed technical review. Consult VENUE.md only for relevant presentation constraints." || return $?
+      review_prompt="$(cat "$REPO_ROOT/src/prompts/paper_review/editorial_review.md")"
+    else
+      build_paper_review_packet >/dev/null
+      review_prompt="$(render_prompt "$PAPER_REVIEW_INSTRUCT_PATH" "$CURRENT_PAPER_INSTRUCT_PATH")"
+    fi
     if [ "$review_attempt" -eq 1 ] && [ "$review_contract_attempt" -eq 1 ]; then
       review_prompt_path="$OUTPUT_DIR/paper_review_prompt.md"
       review_log_path="$REVIEW_LOG_FILE"
-      review_stage_name="paper_review"
+      if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then review_stage_name="paper_review_editorial"; else review_stage_name="paper_review"; fi
     elif [ "$review_contract_attempt" -eq 1 ]; then
       review_prompt_path="$OUTPUT_DIR/paper_review_prompt_round_${review_attempt}.md"
       review_log_path="$OUTPUT_DIR/paper_review_agent_${AGENT}_${TIMESTAMP}_round_${review_attempt}.log"
-      review_stage_name="paper_review_round_${review_attempt}"
+      if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then review_stage_name="paper_review_editorial_round_${review_attempt}"; else review_stage_name="paper_review_round_${review_attempt}"; fi
     else
       review_prompt_path="$OUTPUT_DIR/paper_review_prompt_round_${review_attempt}_contract_retry_${review_contract_attempt}.md"
       review_log_path="$OUTPUT_DIR/paper_review_agent_${AGENT}_${TIMESTAMP}_round_${review_attempt}_contract_retry_${review_contract_attempt}.log"
-      review_stage_name="paper_review_round_${review_attempt}_contract_retry_${review_contract_attempt}"
+      if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then review_stage_name="paper_review_editorial_round_${review_attempt}_contract_retry_${review_contract_attempt}"; else review_stage_name="paper_review_round_${review_attempt}_contract_retry_${review_contract_attempt}"; fi
     fi
 
     rm -f "$review_json_backup_path"
@@ -4246,6 +4357,10 @@ run_paper_review_gate() {
     fi
     if [ "$review_contract_attempt" -ge "$max_review_contract_attempts" ]; then
       clear_review_feedback_artifacts
+      if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+        echo "[paper] final global review contract remained invalid" >&2
+        return 3
+      fi
       echo "[paper_edit.sh] review artifact remained invalid after $review_contract_attempt attempts; continuing into manuscript repair without structured review feedback" >&2
       return 0
     fi
@@ -4254,8 +4369,23 @@ run_paper_review_gate() {
   done
 }
 
+if [ "$RESUME_AFTER_DRAFT" -eq 1 ]; then
+  verify_compact_paper_inputs || exit $?
+else
+  prepare_compact_paper_workflow || exit $?
+fi
+if [ "$STOP_AFTER_OUTLINE" -eq 1 ]; then
+  verify_compact_paper_inputs || exit $?
+  paper_workflow_usage || echo "[paper] stage usage report unavailable" >&2
+  echo "[paper_edit.sh] stopped after the technically reviewed expanded outline: $OUTPUT_DIR/paper_expanded_outline.json"
+  exit 0
+fi
+
 repair_round=0
 review_round=0
+if [ "${RESUME_AFTER_DRAFT:-0}" -eq 1 ]; then
+  review_round="$(PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON_BIN" -m src.orchestrator.paper_draft_checkpoint review-count --root "$OUTPUT_DIR")" || exit $?
+fi
 figure_quality_repair_attempted=0
 figure_quality_repair_pending=0
 figure_quality_repair_warning_reported=0
@@ -4276,14 +4406,22 @@ while true; do
     echo "Figure-quality repair prompt file: $CURRENT_PAPER_PROMPT_PATH"
     echo "Figure-quality repair log: $CURRENT_PAPER_LOG_PATH"
   elif [ "$repair_round" -eq 0 ]; then
-    PROMPT="$(render_prompt "$CURRENT_PAPER_INSTRUCT_PATH" "$CURRENT_PAPER_INSTRUCT_PATH")"
+    if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+      PROMPT="$(compact_paper_prompt draft)" || exit $?
+    else
+      PROMPT="$(render_prompt "$CURRENT_PAPER_INSTRUCT_PATH" "$CURRENT_PAPER_INSTRUCT_PATH")"
+    fi
     CURRENT_PAPER_PROMPT_PATH="$OUTPUT_DIR/paper_prompt.md"
     CURRENT_PAPER_LOG_PATH="$PAPER_LOG_FILE"
     CURRENT_PAPER_STAGE_NAME="paper"
     echo "Final paper prompt file: $CURRENT_PAPER_PROMPT_PATH"
     echo "Final paper log: $CURRENT_PAPER_LOG_PATH"
   else
-    PROMPT="$(render_prompt "$CURRENT_PAPER_INSTRUCT_PATH" "$CURRENT_PAPER_INSTRUCT_PATH")"
+    if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+      PROMPT="$(compact_paper_prompt repair)" || exit $?
+    else
+      PROMPT="$(render_prompt "$CURRENT_PAPER_INSTRUCT_PATH" "$CURRENT_PAPER_INSTRUCT_PATH")"
+    fi
     CURRENT_PAPER_PROMPT_PATH="$OUTPUT_DIR/paper_repair_prompt_round_${repair_round}.md"
     CURRENT_PAPER_LOG_PATH="$OUTPUT_DIR/paper_repair_agent_${AGENT}_${TIMESTAMP}_round_${repair_round}.log"
     CURRENT_PAPER_STAGE_NAME="paper_repair_round_${repair_round}"
@@ -4292,7 +4430,13 @@ while true; do
     echo "Repair log: $CURRENT_PAPER_LOG_PATH"
   fi
 
-  if run_prompt_stage_with_feedback \
+  if [ "${RESUME_AFTER_DRAFT:-0}" -eq 1 ] && [ "$repair_round" -eq 0 ]; then
+    echo "[paper_edit.sh] reusing completed draft checkpoint; continuing with host validation"
+    RESUME_AFTER_DRAFT=0
+    draft_stage_rc=0
+  else
+    draft_stage_rc=0
+    run_prompt_stage_with_feedback \
     "$CURRENT_PAPER_STAGE_NAME" \
     "$PROMPT" \
     "$CURRENT_PAPER_PROMPT_PATH" \
@@ -4302,7 +4446,12 @@ while true; do
     "paper.tex" \
     "claims_grounding.json" \
     "method_scope_audit.json" \
-    "method_scope_audit.md"; then
+    "method_scope_audit.md" || draft_stage_rc=$?
+    if [ "$draft_stage_rc" -eq 0 ] && [ "$CURRENT_PAPER_STAGE_NAME" = paper ] && [ "$AGENT" = codex ] && [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+      checkpoint_completed_draft "$CURRENT_PAPER_LOG_PATH" || echo "[paper_edit.sh] draft checkpoint unavailable; continuing to validation" >&2
+    fi
+  fi
+  if [ "$draft_stage_rc" -eq 0 ]; then
     if [ "$current_stage_is_figure_quality_repair" -eq 1 ]; then
       if ! paper_figure_quality_complete_agent_session \
         "$CONTAINERIZE" "${AGENT_CONTAINER_SESSION_NAME:-}"; then
@@ -4313,7 +4462,7 @@ while true; do
       FIGURE_QUALITY_REPAIR_AGENT_QUIESCED=1
     fi
   else
-    stage_rc=$?
+    stage_rc="$draft_stage_rc"
     if [ "$current_stage_is_figure_quality_repair" -eq 1 ]; then
       if ! paper_figure_quality_stop_agent_session \
         "$CONTAINERIZE" "${AGENT_CONTAINER_SESSION_NAME:-}"; then
@@ -4345,7 +4494,7 @@ while true; do
 
   restore_revision_references
 
-  if [ "$repair_round" -eq 0 ] &&
+  if [ "${PAPER_WORKFLOW_MODE:-legacy}" = legacy ] && [ "$repair_round" -eq 0 ] &&
      [ "$SKIP_POSTDRAFT_REFERENCE_ENRICHMENT" -eq 0 ] &&
      [ ! -f "$POSTDRAFT_REFERENCE_ENRICHMENT_MARKER_PATH" ]; then
     set +e
@@ -4360,9 +4509,13 @@ while true; do
     fi
   fi
 
+  if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then verify_compact_paper_inputs || exit $?; fi
+
   concept_figure_rc=0
   paper_gate_start figures "round=$repair_round" phase=revision
   if [ "$figure_quality_repair_reverted" -eq 1 ]; then
+    concept_figure_rc=0
+  elif [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ] && reuse_paper_artifact figures; then
     concept_figure_rc=0
   elif prepare_concept_figure_for_validation "$repair_round" "$FIGURE_REFRESH_MODE"; then
     concept_figure_rc=0
@@ -4375,6 +4528,10 @@ while true; do
   fi
   paper_gate_result figures "$concept_figure_rc" "round=$repair_round" phase=revision
 
+  if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+    paper_local_mechanical_repairs
+    record_paper_artifact figures
+  fi
   paper_gate_start validation "round=$repair_round" phase=revision
   set +e
   validate_paper_with_feedback
@@ -4436,7 +4593,7 @@ while true; do
     previous_validation_failure_fingerprint=""
   fi
 
-  if [ "$review_round" -lt "$PAPER_REVIEW_ROUNDS" ]; then
+  if [ "$review_round" -lt "$PAPER_REVIEW_ROUNDS" ] && { [ "${PAPER_WORKFLOW_MODE:-legacy}" = legacy ] || [ "$validation_stage_rc" -eq 0 ]; }; then
     if [ "$validation_stage_rc" -ne 0 ]; then
       echo "[paper_edit.sh] validation failed before review round $((review_round + 1)); continuing into review gate because review rounds are enabled" >&2
     fi
@@ -4451,35 +4608,42 @@ while true; do
       exit "$review_stage_rc"
     fi
     review_round=$((review_round + 1))
-    if [ "$repair_round" -ge "$PAPER_MAX_REPAIR_ROUNDS" ]; then
-      echo "[paper_edit.sh] exhausted repair rounds after $repair_round attempts; see $VALIDATION_FEEDBACK_JSON_PATH" >&2
-      exit 1
-    fi
-    save_review_revision_pdf "$review_round" "$((repair_round + 1))"
-    repair_round=$((repair_round + 1))
-    continue
-  fi
-
-  if [ "$validation_stage_rc" -eq 0 ]; then
-    paper_gate_start evidence_audit "round=$((repair_round + 1))" phase=revision
-    if run_required_evidence_audit "$((repair_round + 1))"; then
-      audit_stage_rc=0
-    else
-      audit_stage_rc=$?
-    fi
-    archive_paper_evidence_audit "$((repair_round + 1))" || exit 1
-    paper_gate_result evidence_audit "$audit_stage_rc" "round=$((repair_round + 1))" phase=revision
-    if [ "$audit_stage_rc" -eq 2 ]; then
+    if [ "${PAPER_WORKFLOW_MODE:-legacy}" = legacy ] || review_feedback_has_major_comments; then
       if [ "$repair_round" -ge "$PAPER_MAX_REPAIR_ROUNDS" ]; then
-        echo "[paper_edit.sh] evidence audit findings remain after $repair_round repair rounds" >&2
+        echo "[paper_edit.sh] exhausted repair rounds after $repair_round attempts; see $VALIDATION_FEEDBACK_JSON_PATH" >&2
         exit 1
       fi
+      save_review_revision_pdf "$review_round" "$((repair_round + 1))"
       repair_round=$((repair_round + 1))
       continue
     fi
-    if [ "$audit_stage_rc" -ne 0 ]; then
-      echo "[paper_edit.sh] required evidence audit failed operationally" >&2
-      exit "$audit_stage_rc"
+  fi
+
+  if [ "$validation_stage_rc" -eq 0 ]; then
+    if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+      paper_gate_start evidence_audit "round=$((repair_round + 1))" phase=revision
+      paper_gate_finish evidence_audit skipped "reason=technical_audit_runs_on_frozen_expanded_outline" phase=revision
+    else
+      paper_gate_start evidence_audit "round=$((repair_round + 1))" phase=revision
+      if run_required_evidence_audit "$((repair_round + 1))"; then
+        audit_stage_rc=0
+      else
+        audit_stage_rc=$?
+      fi
+      archive_paper_evidence_audit "$((repair_round + 1))" || exit 1
+      paper_gate_result evidence_audit "$audit_stage_rc" "round=$((repair_round + 1))" phase=revision
+      if [ "$audit_stage_rc" -eq 2 ]; then
+        if [ "$repair_round" -ge "$PAPER_MAX_REPAIR_ROUNDS" ]; then
+          echo "[paper_edit.sh] evidence audit findings remain after $repair_round repair rounds" >&2
+          exit 1
+        fi
+        repair_round=$((repair_round + 1))
+        continue
+      fi
+      if [ "$audit_stage_rc" -ne 0 ]; then
+        echo "[paper_edit.sh] required evidence audit failed operationally" >&2
+        exit "$audit_stage_rc"
+      fi
     fi
   fi
 
@@ -4526,6 +4690,9 @@ while true; do
   repair_round=$((repair_round + 1))
 done
 
+if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then verify_compact_paper_inputs || exit $?; fi
+paper_workflow_usage || echo "[paper] stage usage report unavailable" >&2
+if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then checkpoint_validated_paper_artifacts; fi
 paper_gate_start finalization phase=revision
 "$PYTHON_BIN" - "$REPO_ROOT" "$OUTPUT_DIR" "$RESULTS_DIR" "$GLOBAL_MEMORY_DIR" "$VALIDATION_FEEDBACK_JSON_PATH" "$VALIDATION_FEEDBACK_MD_PATH" "$MANIFEST_DIR" <<'PY'
 import sys

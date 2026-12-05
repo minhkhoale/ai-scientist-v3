@@ -8,6 +8,7 @@ from pathlib import Path
 
 from src.orchestrator import state as state_store
 from src.orchestrator.paper_evidence_audit import audit_input_sha256
+from src.orchestrator.paper_workflow import read_object, validate_outline_review, verify_frozen_plan
 from src.orchestrator.paper_feedback import write_validation_feedback
 from src.orchestrator.paper_manifest import latest_manifest_lock, write_manifest_atomically
 from src.orchestrator.paper_step import (
@@ -58,8 +59,26 @@ RESUMABLE_PAPER_ARTIFACTS = (
 )
 
 
+def _outline_review_is_current_and_passing(output_dir: Path) -> bool:
+    try:
+        frozen = read_object(output_dir / "paper_plan_frozen.json")
+        hashes = frozen.get("sha256", {})
+        if "paper_expanded_outline.json" not in hashes or "paper_outline_review.json" not in hashes:
+            return False
+        verify_frozen_plan(output_dir)
+        return validate_outline_review(output_dir).get("status") == "pass"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def _paper_audit_is_current_and_passing(output_dir: Path) -> bool:
-    """Return whether a passing audit covers the exact current manuscript inputs."""
+    """Accept the configured review contract: compact outline review or legacy paper audit."""
+    try:
+        frozen = read_object(output_dir / "paper_plan_frozen.json", optional=True)
+    except (OSError, ValueError, KeyError, TypeError):
+        frozen = {}
+    if "paper_outline_review.json" in frozen.get("sha256", {}):
+        return _outline_review_is_current_and_passing(output_dir)
     path = output_dir / "paper_evidence_audit.json"
     if not path.is_file():
         return False
@@ -87,6 +106,25 @@ def _paper_audit_is_current_and_passing(output_dir: Path) -> bool:
 
 
 def _restore_passing_audit_report(output_dir: Path, report: dict[str, object]) -> None:
+    frozen = read_object(output_dir / "paper_plan_frozen.json", optional=True)
+    if "paper_outline_review.json" in frozen.get("sha256", {}):
+        review = validate_outline_review(output_dir)
+        report["agentic_evidence_audit"] = {
+            "checked": False,
+            "verdict": None,
+            "summary": "Technical review was completed against the frozen expanded outline before drafting.",
+            "finding_count": 0,
+            "findings": [],
+        }
+        report["expanded_outline_technical_review"] = {
+            "checked": True,
+            "status": review["status"],
+            "summary": review["summary"],
+        }
+        (output_dir / "validation_report.json").write_text(
+            json.dumps(report, indent=2, sort_keys=True), encoding="utf-8"
+        )
+        return
     audit_payload = json.loads(
         (output_dir / "paper_evidence_audit.json").read_text(encoding="utf-8")
     )

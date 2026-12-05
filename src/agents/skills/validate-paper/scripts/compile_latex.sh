@@ -66,3 +66,4 @@ run_sanitized bibtex "$BASE"
 run_pdflatex
 run_pdflatex
 python3 "$SCRIPT_DIR/validate_rendered_si.py" --pdf "${BASE}.pdf"
+python3 "$SCRIPT_DIR/validate_layout.py" --pdf "${BASE}.pdf" --log "${BASE}.log"

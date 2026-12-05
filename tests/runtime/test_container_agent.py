@@ -293,6 +293,31 @@ def test_pi_native_prompt_routes_through_headless(tmp_path: Path, mode: str) -> 
 # ---------------------------------------------------------------------------
 
 
+def test_native_readonly_codex_uses_explicit_sandbox_and_stdin(tmp_path: Path) -> None:
+    driver = tmp_path / "codex"
+    driver.write_text(
+        "#!/usr/bin/env python3\nimport json, os, sys\n"
+        "print(json.dumps({'argv':sys.argv[1:],'prompt':sys.stdin.read(),'cwd':os.getcwd()}))\n"
+    )
+    driver.chmod(0o755)
+    result = _ok(
+        f"PAPER_NATIVE_CODEX_BIN={q(str(driver))} AGENT_REASONING_EFFORT=medium "
+        f"run_native_readonly_codex 'audit safely' test-model custom {q(str(tmp_path))}",
+    )
+    record = json.loads(result.stdout)
+    args = record["argv"]
+    assert args[args.index("--sandbox") + 1] == "read-only"
+    assert args[args.index("--ask-for-approval") + 1] == "never"
+    assert args[args.index("--model") + 1] == "test-model"
+    assert args[args.index("--profile") + 1] == "custom"
+    assert "--json" in args and "--ephemeral" in args
+    assert '--dangerously-bypass-approvals-and-sandbox' not in args
+    assert 'model_reasoning_effort="medium"' in args
+    assert args[-1] == "-"
+    assert record["prompt"] == "audit safely"
+    assert record["cwd"] == str(tmp_path)
+
+
 INNER_ARGV_CASES = [
     (
         "codex_profile_forwarded",
