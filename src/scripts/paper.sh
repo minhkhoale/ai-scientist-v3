@@ -359,6 +359,15 @@ esac
 if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
   # Exactly one final global review by default, after deterministic validation.
   if [ "$PAPER_REVIEW_ROUNDS" -eq 0 ]; then PAPER_REVIEW_ROUNDS=1; fi
+  if [[ "$PAPER_REVIEW_ROUNDS" =~ ^[0-9]+$ ]] && [ "$PAPER_REVIEW_ROUNDS" -gt 2 ]; then
+    echo "[paper] compact mode caps editorial review at two rounds" >&2
+    PAPER_REVIEW_ROUNDS=2
+  fi
+  # Compact mode keeps manuscript retries bounded; users may lower this value.
+  if [[ "$PAPER_MAX_REPAIR_ROUNDS" =~ ^[0-9]+$ ]] && [ "$PAPER_MAX_REPAIR_ROUNDS" -gt 2 ]; then
+    echo "[paper] compact mode caps manuscript repair at two rounds" >&2
+    PAPER_MAX_REPAIR_ROUNDS=2
+  fi
 fi
 export PAPER_WORKFLOW_MODE
 REFERENCE_QUERY_PLAN_INSTRUCT_PATH="$REPO_ROOT/src/prompts/reference_query_plan.md"
@@ -366,6 +375,7 @@ PAPER_REFERENCE_GAPS_INSTRUCT_PATH="$REPO_ROOT/src/prompts/paper_reference_gaps.
 POSTDRAFT_REFERENCE_QUERY_PLAN_INSTRUCT_PATH="$REPO_ROOT/src/prompts/reference_query_plan_postdraft.md"
 PAPER_STRATEGY_INSTRUCT_PATH="$REPO_ROOT/src/prompts/paper_strategy.md"
 PAPER_REVIEW_INSTRUCT_PATH="$REPO_ROOT/src/prompts/paper_review/review_json.md"
+PAPER_REVIEW_EDITORIAL_INSTRUCT_PATH="$REPO_ROOT/src/prompts/paper_review/editorial_review.md"
 PAPER_EVIDENCE_AUDIT_INSTRUCT_PATH="$REPO_ROOT/src/prompts/paper_review/evidence_audit.md"
 PAPER_FIGURE_QUALITY_REPAIR_INSTRUCT_PATH="$REPO_ROOT/src/prompts/paper_figure_quality_repair.md"
 if [ -n "$AGENT_MODEL" ] && [ -z "${AGENT_MODEL//[[:space:]]/}" ]; then
@@ -456,6 +466,10 @@ if [ "$TWO_STAGE" -eq 1 ] && [ ! -f "$PAPER_STRATEGY_INSTRUCT_PATH" ]; then
 fi
 if [[ "$PAPER_REVIEW_ROUNDS" =~ ^[0-9]+$ ]] && [ "$PAPER_REVIEW_ROUNDS" -gt 0 ] && [ ! -f "$PAPER_REVIEW_INSTRUCT_PATH" ]; then
   echo "Missing paper review instruction template: $PAPER_REVIEW_INSTRUCT_PATH" >&2
+  exit 1
+fi
+if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ] && [ ! -f "$PAPER_REVIEW_EDITORIAL_INSTRUCT_PATH" ]; then
+  echo "Missing editorial review instruction template: $PAPER_REVIEW_EDITORIAL_INSTRUCT_PATH" >&2
   exit 1
 fi
 if [ ! -f "$PAPER_EVIDENCE_AUDIT_INSTRUCT_PATH" ]; then
@@ -1247,6 +1261,16 @@ for skill_name in staged_skill_names:
     src_skill = src_dir / "SKILL.md"
     if src_skill.is_file():
         rendered = load_instructions(src_skill, task_dir_display, results_dir_display, extra)
+        if (
+            os.environ.get("PAPER_WORKFLOW_MODE") == "compact"
+            and sys.argv[12] != "all"
+        ):
+            from src.investigation.paper_stage_skills import (
+                compact_evidence_skill,
+                compact_writer_skill,
+            )
+            rendered = compact_writer_skill(skill_name, sys.argv[12], rendered)
+            rendered = compact_evidence_skill(skill_name, sys.argv[12], rendered)
         (dst_dir / "SKILL.md").write_text(rendered, encoding="utf-8")
 
 if writer_skill in staged_skill_names:
@@ -3734,10 +3758,12 @@ save_audit_revision_pdf() {
 }
 
 build_paper_review_packet() {
+  local -a options=()
+  if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then options+=(--editorial-only); fi
   "$PYTHON_BIN" "$REPO_ROOT/src/orchestrator/paper_review.py" \
     build-packet \
     --paper-dir "$OUTPUT_DIR" \
-    --output "$REVIEW_PACKET_PATH"
+    --output "$REVIEW_PACKET_PATH" "${options[@]}"
 }
 
 finalize_paper_review() {
@@ -3777,24 +3803,30 @@ run_paper_review_gate() {
   local finalize_rc=0
   local finalize_output=""
   local review_json_backup_path="$OUTPUT_DIR/.paper_review_previous.json"
+  local review_template="$PAPER_REVIEW_INSTRUCT_PATH"
+  local review_name="paper_review"
+  if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+    review_template="$PAPER_REVIEW_EDITORIAL_INSTRUCT_PATH"
+    review_name="paper_review_editorial"
+  fi
 
   clear_stale_review_artifacts
 
   while true; do
     build_paper_review_packet >/dev/null
-    review_prompt="$(render_prompt "$PAPER_REVIEW_INSTRUCT_PATH" "$CURRENT_PAPER_INSTRUCT_PATH")"
+    review_prompt="$(render_prompt "$review_template" "$CURRENT_PAPER_INSTRUCT_PATH")"
     if [ "$review_attempt" -eq 1 ] && [ "$review_contract_attempt" -eq 1 ]; then
       review_prompt_path="$OUTPUT_DIR/paper_review_prompt.md"
       review_log_path="$REVIEW_LOG_FILE"
-      review_stage_name="paper_review"
+      review_stage_name="$review_name"
     elif [ "$review_contract_attempt" -eq 1 ]; then
       review_prompt_path="$OUTPUT_DIR/paper_review_prompt_round_${review_attempt}.md"
       review_log_path="$OUTPUT_DIR/paper_review_agent_${AGENT}_${TIMESTAMP}_round_${review_attempt}.log"
-      review_stage_name="paper_review_round_${review_attempt}"
+      review_stage_name="${review_name}_round_${review_attempt}"
     else
       review_prompt_path="$OUTPUT_DIR/paper_review_prompt_round_${review_attempt}_contract_retry_${review_contract_attempt}.md"
       review_log_path="$OUTPUT_DIR/paper_review_agent_${AGENT}_${TIMESTAMP}_round_${review_attempt}_contract_retry_${review_contract_attempt}.log"
-      review_stage_name="paper_review_round_${review_attempt}_contract_retry_${review_contract_attempt}"
+      review_stage_name="${review_name}_round_${review_attempt}_contract_retry_${review_contract_attempt}"
     fi
 
     rm -f "$review_json_backup_path"
@@ -4113,72 +4145,80 @@ while true; do
     previous_validation_failure_fingerprint=""
   fi
 
-  paper_gate_start "evidence_audit" "round=$((repair_round + 1))"
-  set +e
-  run_agentic_evidence_audit_gate "$((repair_round + 1))"
-  audit_stage_rc=$?
-  archive_paper_evidence_audit "$((repair_round + 1))" || exit 1
-  set -e
-  if [ "$audit_stage_rc" -eq 130 ]; then
-    paper_gate_failed "evidence_audit" "round=$((repair_round + 1))" "exit_code=130"
+  if [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+    # Technical claims were reviewed in the frozen outline; host validation remains active.
+    paper_gate_start "evidence_audit" "round=$((repair_round + 1))"
+    paper_gate_finish "evidence_audit" "skipped" "reason=technical_reviewed_in_outline"
+    audit_stage_rc=0
+    audit_has_findings=0
+  else
+    paper_gate_start "evidence_audit" "round=$((repair_round + 1))"
+    set +e
+    run_agentic_evidence_audit_gate "$((repair_round + 1))"
+    audit_stage_rc=$?
+    archive_paper_evidence_audit "$((repair_round + 1))" || exit 1
+    set -e
+    if [ "$audit_stage_rc" -eq 130 ]; then
+      paper_gate_failed "evidence_audit" "round=$((repair_round + 1))" "exit_code=130"
+      if [ "$current_stage_is_figure_quality_repair" -eq 1 ] \
+        && [ "$figure_quality_repair_reverted" -eq 0 ]; then
+        paper_figure_quality_restore_workspace \
+          "$FIGURE_QUALITY_REPAIR_SNAPSHOT_DIR" "$OUTPUT_DIR" \
+          "$FIGURE_QUALITY_REPAIR_SNAPSHOT_SHA256"
+        FIGURE_QUALITY_REPAIR_SNAPSHOT_DIR=""
+        FIGURE_QUALITY_REPAIR_SNAPSHOT_SHA256=""
+      fi
+      exit 130
+    fi
+    audit_has_findings=0
+    if [ "$audit_stage_rc" -eq 2 ] || paper_evidence_audit_has_findings; then
+      audit_has_findings=1
+    fi
+    if [ "$audit_stage_rc" -eq 0 ] && [ "$audit_has_findings" -eq 0 ]; then
+      paper_gate_complete "evidence_audit" "round=$((repair_round + 1))"
+    else
+      paper_gate_failed "evidence_audit" "round=$((repair_round + 1))" "exit_code=$audit_stage_rc" "findings=$audit_has_findings"
+    fi
     if [ "$current_stage_is_figure_quality_repair" -eq 1 ] \
-      && [ "$figure_quality_repair_reverted" -eq 0 ]; then
+      && [ "$figure_quality_repair_reverted" -eq 0 ] \
+      && { [ "$audit_stage_rc" -ne 0 ] || [ "$audit_has_findings" -eq 1 ]; }; then
       paper_figure_quality_restore_workspace \
         "$FIGURE_QUALITY_REPAIR_SNAPSHOT_DIR" "$OUTPUT_DIR" \
         "$FIGURE_QUALITY_REPAIR_SNAPSHOT_SHA256"
       FIGURE_QUALITY_REPAIR_SNAPSHOT_DIR=""
       FIGURE_QUALITY_REPAIR_SNAPSHOT_SHA256=""
+      figure_quality_repair_reverted=1
+      echo "[paper.sh] targeted figure-quality repair did not pass the evidence audit; restored the valid pre-repair paper" >&2
+      audit_stage_rc=0
+      audit_has_findings=0
+    elif [ "$current_stage_is_figure_quality_repair" -eq 1 ] \
+      && [ "$figure_quality_repair_reverted" -eq 0 ]; then
+      paper_figure_quality_discard_snapshot "$FIGURE_QUALITY_REPAIR_SNAPSHOT_DIR"
+      FIGURE_QUALITY_REPAIR_SNAPSHOT_DIR=""
+      FIGURE_QUALITY_REPAIR_SNAPSHOT_SHA256=""
     fi
-    exit 130
-  fi
-  audit_has_findings=0
-  if [ "$audit_stage_rc" -eq 2 ] || paper_evidence_audit_has_findings; then
-    audit_has_findings=1
-  fi
-  if [ "$audit_stage_rc" -eq 0 ] && [ "$audit_has_findings" -eq 0 ]; then
-    paper_gate_complete "evidence_audit" "round=$((repair_round + 1))"
-  else
-    paper_gate_failed "evidence_audit" "round=$((repair_round + 1))" "exit_code=$audit_stage_rc" "findings=$audit_has_findings"
-  fi
-  if [ "$current_stage_is_figure_quality_repair" -eq 1 ] \
-    && [ "$figure_quality_repair_reverted" -eq 0 ] \
-    && { [ "$audit_stage_rc" -ne 0 ] || [ "$audit_has_findings" -eq 1 ]; }; then
-    paper_figure_quality_restore_workspace \
-      "$FIGURE_QUALITY_REPAIR_SNAPSHOT_DIR" "$OUTPUT_DIR" \
-      "$FIGURE_QUALITY_REPAIR_SNAPSHOT_SHA256"
-    FIGURE_QUALITY_REPAIR_SNAPSHOT_DIR=""
-    FIGURE_QUALITY_REPAIR_SNAPSHOT_SHA256=""
-    figure_quality_repair_reverted=1
-    echo "[paper.sh] targeted figure-quality repair did not pass the evidence audit; restored the valid pre-repair paper" >&2
-    audit_stage_rc=0
-    audit_has_findings=0
-  elif [ "$current_stage_is_figure_quality_repair" -eq 1 ] \
-    && [ "$figure_quality_repair_reverted" -eq 0 ]; then
-    paper_figure_quality_discard_snapshot "$FIGURE_QUALITY_REPAIR_SNAPSHOT_DIR"
-    FIGURE_QUALITY_REPAIR_SNAPSHOT_DIR=""
-    FIGURE_QUALITY_REPAIR_SNAPSHOT_SHA256=""
-  fi
-  if [ "$audit_has_findings" -eq 1 ]; then
-    if [ "$repair_round" -ge "$PAPER_MAX_REPAIR_ROUNDS" ]; then
-      mark_incomplete_paper_pipeline "paper evidence audit reported revision findings after exhausting repair rounds; see $EVIDENCE_AUDIT_FEEDBACK_JSON_PATH"
+    if [ "$audit_has_findings" -eq 1 ]; then
+      if [ "$repair_round" -ge "$PAPER_MAX_REPAIR_ROUNDS" ]; then
+        mark_incomplete_paper_pipeline "paper evidence audit reported revision findings after exhausting repair rounds; see $EVIDENCE_AUDIT_FEEDBACK_JSON_PATH"
+        break
+      fi
+      authorize_concept_figure_repair
+      echo "[paper.sh] evidence audit reported revision findings; starting repair round $((repair_round + 1)) / $PAPER_MAX_REPAIR_ROUNDS" >&2
+      save_audit_revision_pdf "$((repair_round + 1))"
+      repair_round=$((repair_round + 1))
+      continue
+    fi
+    if [ "$audit_stage_rc" -eq 1 ]; then
+      mark_incomplete_paper_pipeline "paper evidence audit failed operationally; see $EVIDENCE_AUDIT_STAGE_FEEDBACK_JSON_PATH"
       break
     fi
-    authorize_concept_figure_repair
-    echo "[paper.sh] evidence audit reported revision findings; starting repair round $((repair_round + 1)) / $PAPER_MAX_REPAIR_ROUNDS" >&2
-    save_audit_revision_pdf "$((repair_round + 1))"
-    repair_round=$((repair_round + 1))
-    continue
-  fi
-  if [ "$audit_stage_rc" -eq 1 ]; then
-    mark_incomplete_paper_pipeline "paper evidence audit failed operationally; see $EVIDENCE_AUDIT_STAGE_FEEDBACK_JSON_PATH"
-    break
-  fi
-  if [ "$audit_stage_rc" -eq 3 ] && [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
-    mark_incomplete_paper_pipeline "final scientific audit produced no valid result"
-    break
-  fi
-  if [ "$audit_stage_rc" -eq 3 ]; then
-    echo "[paper.sh] evidence audit output contract remained invalid; continuing because contract exhaustion is non-gating" >&2
+    if [ "$audit_stage_rc" -eq 3 ] && [ "${PAPER_WORKFLOW_MODE:-legacy}" = compact ]; then
+      mark_incomplete_paper_pipeline "final scientific audit produced no valid result"
+      break
+    fi
+    if [ "$audit_stage_rc" -eq 3 ]; then
+      echo "[paper.sh] evidence audit output contract remained invalid; continuing because contract exhaustion is non-gating" >&2
+    fi
   fi
 
   if [ "$review_round" -lt "$PAPER_REVIEW_ROUNDS" ] && { [ "${PAPER_WORKFLOW_MODE:-legacy}" = legacy ] || [ "$validation_stage_rc" -eq 0 ]; }; then
