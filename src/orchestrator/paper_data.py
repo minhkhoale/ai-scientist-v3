@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from datetime import datetime, timezone
@@ -1017,9 +1018,33 @@ def build_paper_data(
     return paper_data
 
 
-def write_paper_data(paper_data: dict[str, Any], path: Path) -> None:
-    """Write paper data."""
+def write_paper_data(
+    paper_data: dict[str, Any], path: Path, *, preserve_unchanged: bool | None = None,
+) -> None:
+    """Write data, retaining validated bytes for timestamp-only compact refreshes.
+
+    Only the top-level preparation timestamp is incidental. Protocol dates,
+    qualification/status fields, and every nested scientific value still differ.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
+    preserve = os.environ.get("PAPER_WORKFLOW_MODE") == "compact" if preserve_unchanged is None else preserve_unchanged
+    if preserve:
+        from src.orchestrator.paper_workflow import read_object, write_object
+
+        try:
+            previous = read_object(path)
+        except (OSError, ValueError):
+            previous = None
+        if previous is not None:
+            old, new = dict(previous), dict(paper_data)
+            if isinstance(old.get("generated_at"), str) and isinstance(new.get("generated_at"), str):
+                old.pop("generated_at")
+                new.pop("generated_at")
+            # JSON comparison preserves type distinctions such as True vs 1.
+            if json.dumps(old, sort_keys=True) == json.dumps(new, sort_keys=True):
+                return
+        write_object(path, paper_data)
+        return
     path.write_text(json.dumps(paper_data, indent=2, sort_keys=True), encoding="utf-8")
 
 

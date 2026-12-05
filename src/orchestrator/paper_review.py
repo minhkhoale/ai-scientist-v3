@@ -171,7 +171,9 @@ def _validation_summary(payload: Any) -> dict[str, Any]:
     }
 
 
-def build_review_packet(paper_dir: Path, *, output_path: Path | None = None) -> Path:
+def build_review_packet(
+    paper_dir: Path, *, output_path: Path | None = None, editorial_only: bool = False
+) -> Path:
     """Build a compact review packet from paper-stage artifacts."""
     paper_dir = paper_dir.expanduser().resolve()
     output_path = (output_path or (paper_dir / "paper_review_packet.md")).expanduser().resolve()
@@ -179,6 +181,24 @@ def build_review_packet(paper_dir: Path, *, output_path: Path | None = None) -> 
     paper_tex = paper_dir / "paper.tex"
     if not paper_tex.is_file():
         raise FileNotFoundError(f"Missing required manuscript artifact: {paper_tex}")
+
+    if editorial_only:
+        packet = "\n".join(
+            [
+                "# Editorial review packet",
+                "",
+                "Review only grammar, clarity, flow, terminology, concision, captions, and visible formatting.",
+                "The approved outline and host validation own technical correctness.",
+                "Read `paper.tex`; inspect `paper.pdf` only for presentation issues.",
+                "",
+                f"- paper.tex: `present`",
+                f"- paper.pdf: `{'present' if (paper_dir / 'paper.pdf').is_file() else 'missing'}`",
+                "",
+            ]
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(packet, encoding="utf-8")
+        return output_path
 
     packet_lines = [
         "# Paper review packet",
@@ -482,6 +502,7 @@ def _build_parser() -> argparse.ArgumentParser:
     packet_parser = subparsers.add_parser("build-packet", help="Build paper_review_packet.md")
     packet_parser.add_argument("--paper-dir", required=True, help="Paper workspace directory")
     packet_parser.add_argument("--output", required=True, help="Output packet path")
+    packet_parser.add_argument("--editorial-only", action="store_true")
 
     finalize_parser = subparsers.add_parser(
         "finalize-review",
@@ -503,7 +524,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "build-packet":
-            packet_path = build_review_packet(Path(args.paper_dir), output_path=Path(args.output))
+            packet_path = build_review_packet(
+                Path(args.paper_dir), output_path=Path(args.output), editorial_only=args.editorial_only
+            )
             print(packet_path)
             return 0
         if args.command == "finalize-review":

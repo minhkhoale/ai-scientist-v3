@@ -958,6 +958,30 @@ seed_managed_agent_files() {
   fi
 }
 
+# Native Codex audits return their contract on stdout and never need writable
+# manuscript files. Bypass Headless's YOLO mode so the CLI enforces read-only
+# tool access, while its host-side runtime can still initialize normally.
+run_native_readonly_codex() {
+  local prompt="$1"
+  local model="${2:-}"
+  local profile="${3:-}"
+  local work_dir="$4"
+  local codex_bin="${PAPER_NATIVE_CODEX_BIN:-codex}"
+  local -a command=("$codex_bin" --sandbox read-only --ask-for-approval never
+    exec --json --ephemeral --skip-git-repo-check)
+  [ -z "$model" ] || command+=(--model "$model")
+  [ -z "$profile" ] || command+=(--profile "$profile")
+  if [ -n "${AGENT_REASONING_EFFORT:-}" ]; then
+    validate_agent_reasoning_effort codex "$AGENT_REASONING_EFFORT" || return 2
+    command+=(-c "model_reasoning_effort=\"$AGENT_REASONING_EFFORT\"")
+  fi
+  command+=(-)
+  (
+    cd "$work_dir" || exit 1
+    printf '%s' "$prompt" | "${command[@]}"
+  )
+}
+
 build_agent_inner_command() {
   local agent="$1"
   local prompt="$2"

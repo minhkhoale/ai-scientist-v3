@@ -1,0 +1,99 @@
+% ICML 2026 Two-Column Conference Style (Tectonic / XeLaTeX / pdfLaTeX compatible)
+% Follows official ICML 8.5x11 two-column layout: 6.75in textwidth, 9.0in textheight,
+% 0.25in columnsep, 10pt body, top/bottom title rules, running header, Impact Statement.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{icml2027}[2027/01/01 ICML 2027 Conference Style]
+
+\RequirePackage{fancyhdr}
+\RequirePackage{xcolor}
+\RequirePackage[round]{natbib}
+
+% Page geometry: US Letter, exact ICML 2-column dimensions
+\paperwidth=8.5in
+\paperheight=11in
+\evensidemargin -0.23in
+\oddsidemargin -0.23in
+\setlength\textheight{9.0in}
+\setlength\textwidth{6.75in}
+\setlength\columnsep{0.25in}
+\setlength\headheight{10pt}
+\setlength\headsep{10pt}
+\addtolength{\topmargin}{-20pt}
+\addtolength{\topmargin}{-0.29in}
+
+\twocolumn
+\flushbottom
+\sloppy
+
+% Paragraph spacing (ICML standard)
+\parindent 0pt
+\topsep 4pt plus 1pt minus 2pt
+\partopsep 1pt plus 0.5pt minus 0.5pt
+\itemsep 2pt plus 1pt minus 0.5pt
+\parsep 2pt plus 1pt minus 0.5pt
+\parskip 5pt
+
+% Running header
+\newcommand{\@icmltitlerunning}{}
+\newcommand{\icmltitlerunning}[1]{\gdef\@icmltitlerunning{#1}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[C]{\small\bfseries\@icmltitlerunning}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+
+% Section heading formatting (ICML compact bold)
+\def\section{\@startsection{section}{1}{\z@}{-0.12in}{0.02in}
+  {\large\bf\raggedright}}
+\def\subsection{\@startsection{subsection}{2}{\z@}{-0.08in}{0.01in}
+  {\normalsize\bf\raggedright}}
+\def\subsubsection{\@startsection{subsubsection}{3}{\z@}{-0.06in}{0.01in}
+  {\normalsize\sc\raggedright}}
+
+% Caption styling
+\long\def\@makecaption#1#2{%
+  \vskip 6pt
+  \setbox\@tempboxa\hbox{\small\textbf{#1.} #2}%
+  \ifdim \wd\@tempboxa >\hsize
+    {\small\textbf{#1.} #2\par}
+  \else
+    \global \@minipagefalse
+    \hb@xt@\hsize{\hfil\box\@tempboxa\hfil}%
+  \fi
+  \vskip 4pt
+}
+
+% ICML Title Block (with official 1pt rules)
+\newcommand{\icmltitle}[1]{%
+  \thispagestyle{plain}%
+  \twocolumn[%
+    \vskip 0.02in
+    \hrule height 1pt
+    \vskip 0.14in
+    \begin{center}
+      {\Large\bfseries #1\par}
+    \end{center}
+    \vskip 0.14in
+    \hrule height 1pt
+    \vskip 0.18in
+    \begin{center}
+      {\normalsize\bfseries Anonymous Authors}\par\vspace{4pt}
+      {\small\itshape Paper under double-blind review for ICML 2027}
+    \end{center}
+    \vskip 0.22in
+  ]%
+}
+
+% ICML Abstract environment (indented, centered bold header)
+\renewenvironment{abstract}{%
+  \centerline{\large\bf Abstract}%
+  \vspace{-0.08in}%
+  \begin{quote}\small
+}{%
+  \end{quote}%
+  \vspace{0.06in}%
+}
+
+\endinput

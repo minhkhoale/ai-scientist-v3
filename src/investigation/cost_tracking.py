@@ -207,6 +207,7 @@ def _event(
     pricing_source: object | None = None,
     pricing_status: object | None = None,
     cost_breakdown: Mapping[str, str] | None = None,
+    input_tokens_basis: str = "uncached",
 ) -> dict[str, Any]:
     amount = _decimal(reported_cost) if reported_cost is not None else None
     estimate = _decimal(estimated_cost) if estimated_cost is not None else None
@@ -257,6 +258,7 @@ def _event(
         ),
         "cost_breakdown_usd": dict(sorted((cost_breakdown or {}).items())),
         "usage": dict(sorted(usage.items())),
+        "input_tokens_basis": input_tokens_basis,
         "artifact": artifact,
     }
 
@@ -483,7 +485,7 @@ def _usage_only_event(event: Mapping[str, Any]) -> dict[str, Any]:
 def _normalized_cost_only_event(event: Mapping[str, Any]) -> dict[str, Any] | None:
     if event.get("billing_basis") not in {"reported", "estimated"}:
         return None
-    return {**event, "model": "mixed", "usage": {}}
+    return {**event, "model": "mixed", "usage": {}, "usage_role": "cost_only"}
 
 
 def _usage_totals_match(
@@ -717,6 +719,7 @@ def parse_headless_log(
                         usage=usage,
                         artifact=artifact,
                         item=f"model:{model}",
+                        input_tokens_basis="includes_cached",
                     )
                 )
             return events
@@ -734,6 +737,10 @@ def parse_headless_log(
                 usage=_usage_from_mapping(raw_usage),
                 artifact=artifact,
                 item="result",
+                input_tokens_basis=(
+                    "includes_cached" if agent in {"codex", "gemini", "antigravity"}
+                    else "uncached"
+                ),
             )
         ]
 
@@ -755,6 +762,7 @@ def parse_headless_log(
                 usage=_usage_from_mapping(completed.get("usage")),
                 artifact=artifact,
                 item="turn.completed",
+                input_tokens_basis="includes_cached",
             )
         ]
 
@@ -981,6 +989,7 @@ def record_api_response(
         usage=usage,
         artifact=None,
         item="response",
+        input_tokens_basis="includes_cached",
         cost_basis="api-list-price-estimate" if estimated_cost is not None else None,
         pricing_source=(
             price.pricing_source if price is not None and estimated_cost is not None else None

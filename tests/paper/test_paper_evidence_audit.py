@@ -1108,6 +1108,34 @@ def test_finalize_audit_records_hashes_accepts_matching_snapshot_and_rejects_mut
         finalize_audit(**kwargs)
 
 
+def test_stage_usage_refresh_does_not_stale_audit_but_scientific_metrics_do(tmp_path):
+    _write(tmp_path / "paper.tex", "paper")
+    usage_json = _write(tmp_path / "metrics/paper_stage_usage.json", '{"tokens": 1}')
+    usage_md = _write(tmp_path / "metrics/paper_stage_usage.md", "Tokens: 1")
+    measured = _write(tmp_path / "metrics/measured_results.json", '{"score": 0.3}')
+    checkpoints = [
+        _write(tmp_path / name, '{"state": 1}')
+        for name in (
+            "paper_draft_checkpoint.json", "paper_cache_config.json",
+            "paper_cache_references.json", "paper_cache_references_status.json",
+            "paper_cache_plan.json", "paper_cache_plan_status.json",
+            "paper_cache_figures.json", "paper_cache_figures_status.json",
+        )
+    ]
+    nested = _write(tmp_path / "source_evidence/paper_cache_plan.json", '{"data": 1}')
+    before = audit_input_sha256(tmp_path)
+    usage_json.write_text('{"tokens": 2}')
+    usage_md.write_text("Tokens: 2")
+    for checkpoint in checkpoints:
+        checkpoint.write_text('{"state": 2}')
+    assert audit_input_sha256(tmp_path) == before
+    nested.write_text('{"data": 2}')
+    assert audit_input_sha256(tmp_path) != before
+    nested.write_text('{"data": 1}')
+    measured.write_text('{"score": 0.4}')
+    assert audit_input_sha256(tmp_path) != before
+
+
 def test_finalize_audit_refresh_detects_deleted_target_and_cli_distinguishes_failures(tmp_path: Path) -> None:
     # the evidence refresh detects a deleted binary evidence target
     source_dir = _paper_dir(tmp_path, tex=r"Result. @evidence[[artifact.bin]]")

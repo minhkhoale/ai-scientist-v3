@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import errno
+import ast
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -386,14 +388,21 @@ def test_paper_prompts_use_study_context_for_negative_results():
 def test_paper_preparation_accepts_verified_baseline_without_generated_evaluations():
     for script_name in PAPER_SCRIPTS:
         script = _script(script_name)
-        start = script.index('if int(paper_data["totals"]["evaluated_programs"])')
+        marker = ('if paper_data_override is None and int(paper_data["totals"]["evaluated_programs"])'
+                  if "paper_data_override is None and int" in script
+                  else 'if int(paper_data["totals"]["evaluated_programs"])')
+        start = script.index(marker)
         guard = script[start:script.index("\n\n", start)]
         data = {"totals": {"evaluated_programs": 0},
                 "downstream_study": {"selection_kind": "baseline"}}
-        exec(compile(guard, script_name, "exec"), {"paper_data": data})
+        context = {"paper_data": data, "paper_data_override": None}
+        exec(compile(guard, script_name, "exec"), context)
         del data["downstream_study"]
         with pytest.raises(SystemExit, match="No evaluated programs"):
-            exec(compile(guard, script_name, "exec"), {"paper_data": data})
+            exec(compile(guard, script_name, "exec"), context)
+        if script_name == "paper_edit.sh":
+            # An explicit documentary registry intentionally has no generated evaluations.
+            exec(compile(guard, script_name, "exec"), {"paper_data": data, "paper_data_override": Path("registry.json")})
 
 
 # ── structured final observations have immutable host-owned claim sources ──
@@ -521,18 +530,28 @@ def test_every_paper_data_build_receives_explicit_policy(script, tmp_path):
         start = text.index('retrieve_references_from_plan() {') if phase == "references" else 0
         build_start = text.index("paper_data = build_paper_data(", start)
         start = text.rfind("<<'PY'\n", 0, build_start) + len("<<'PY'\n")
-        end = text.index("\n)", build_start) + 2
-        block = text[start:end]
+        block = text[start:text.index("\nPY\n", build_start)]
+        tree = ast.parse(block)
+        # Include the top-level conditional when an explicit documentary registry
+        # can replace campaign data. Do not depend on call indentation or execute
+        # the subsequent reference retrieval and preparation side effects.
+        build_statement = next(i for i, node in enumerate(tree.body) if any(
+            isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
+            and child.func.id == "build_paper_data" for child in ast.walk(node)
+        ))
+        tree.body = tree.body[:build_statement + 1]
         args = ["-", str(ROOT), str(tmp_path), str(tmp_path), str(tmp_path), str(tmp_path),
                 str(tmp_path), "8", "15", "default"]
         if phase == "references":
             args.append(str(tmp_path / "query.json"))
         args.extend([str(tmp_path / "final"), "discover", str(tmp_path), str(tmp_path), "",
                      "allow_not_qualified"])
+        if phase == "preparation" and script == "paper_edit.sh":
+            args.append("")
         with patch.object(sys, "argv", args), patch(
             "src.orchestrator.paper_data.build_paper_data", return_value={}
         ) as build_mock:
-            exec(compile(block, script, "exec"), {})
+            exec(compile(tree, script, "exec"), {})
         assert build_mock.call_args.kwargs["final_outcome_policy"] == "allow_not_qualified", phase
 
 
@@ -712,7 +731,11 @@ def test_revision_script_stages_after_seeding_and_persists_relative_paths(source
     paper, data, selection = sources
     data_path = _write_paper_data(paper, data) / "paper_data.json"
     script = _script("paper_edit.sh")
-    block = _heredoc(script, script.index("\nseed_edit_workspace\n"))
+    # Fresh runs seed; checkpoint resumes deliberately skip that call. Locate
+    # the invocation independently of whether the shell guard is inline.
+    seed_call = re.search(r"(?m)^.*\bseed_edit_workspace(?:; fi)?\s*$", script)
+    assert seed_call is not None
+    block = _heredoc(script, seed_call.end())
     with (
         patch.object(sys, "argv", ["-", str(ROOT), str(paper), str(paper.parent / "investigation")]),
         patch("src.orchestrator.paper_study_sources.load_downstream_selection",

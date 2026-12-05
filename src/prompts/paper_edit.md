@@ -32,6 +32,9 @@ Implementation-specific claims require inspectable source evidence for the relev
 
 Sequential optimization results support comparisons between evaluated configurations, not isolated causal attribution to a component. When ablations are missing or failed, narrow claims and state the limitation; never imply an unperformed experiment or invent measurements. Claims supported by actual controlled comparisons remain valid within their measured scope.
 
+# Published Writing Exemplars
+Before making manuscript edits, create or update `style_reference_notes.md` in the paper workspace. Select two or three strong published exemplars: usually one close to the topic and one strong in empirical storytelling or figure design; add a broad ML exemplar only when useful. Prefer peer-reviewed work and stable publisher, proceedings, OpenReview, arXiv, or author-hosted links. Inspect the title, abstract, opening, method explanation, main figures and captions, results narrative, and limitations, recording any sections that were unavailable. Save each work's bibliographic identity, source link, what it contributes as a style reference, and a concise manuscript-specific blueprint. Choose one primary exemplar and no more than two complementary ones. Apply only transferable structural and explanatory techniques in original prose and figures. Never copy wording, claims, methods, data, or figure designs, and never use style references as evidence for this study. Scientific evidence, provenance, venue constraints, and anonymization take priority; preserve explicit distinctions among proved results, preregistered findings, failures, and post-hoc analyses. If browsing is unavailable, use credible supplied sources and state that limitation instead of inventing references.
+
 # Campaign Overview
 {{RESULTS_README}}
 

@@ -92,7 +92,7 @@ ignore_missing_imports = true
 warn_unused_ignores = true
 warn_redundant_casts = true
 show_error_codes = true
-exclude = "(^results/|^examples/|^src/agents/skills/write-paper-standalone/scripts/validate_claims\\.py$)"
+exclude = "(^results/|^examples/|^tasks/|^src/agents/skills/write-paper-standalone/scripts/validate_claims\\.py$)"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

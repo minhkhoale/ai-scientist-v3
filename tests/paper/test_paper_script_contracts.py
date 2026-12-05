@@ -622,6 +622,36 @@ test "$status" -eq {expected_status}
         assert f"agent={agent_status} interrupted={interrupted}" in (case_dir / "output/cost").read_text(), case
 
 
+@pytest.mark.parametrize("script_name", ["paper_edit.sh", "paper.sh"])
+@pytest.mark.parametrize("agent,allowed", [("codex", True), ("claude", False)])
+def test_native_audit_only_routes_codex_through_readonly_driver(tmp_path, script_name, agent, allowed):
+    shell = _readonly_audit_shell(tmp_path)
+    if script_name == "paper.sh":
+        text = Path("src/scripts/paper.sh").read_text()
+        shell += _function_block(text, "run_readonly_prompt_stage", "run_agentic_evidence_audit_gate")
+        shell += '\nrun_readonly_evidence_audit_stage() { run_readonly_prompt_stage "$@"; }\n'
+    shell += f"""
+CONTAINERIZE=0
+AGENT={agent}
+run_agent_prompt() {{ echo 'unsafe dispatch selected' >&2; return 99; }}
+run_native_readonly_codex() {{
+  printf '%s\\n' "$*" > "$OUTPUT_DIR/native-driver"
+  printf '{{"type":"result","subtype":"success"}}\\n'
+}}
+set +e
+run_readonly_evidence_audit_stage audit 'audit prompt' "$PROMPT" "$LOG" "$WORK_DIR"
+rc=$?
+set -e
+test "$rc" -eq {0 if allowed else 1}
+"""
+    result = _bash(shell, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "output/native-driver").exists() is allowed
+    if allowed:
+        assert (tmp_path / "output/cost").is_file()
+        assert not list((tmp_path / "output").glob("*.fifo"))
+
+
 # --- revision repair loop -----------------------------------------------------
 
 

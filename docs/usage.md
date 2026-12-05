@@ -34,6 +34,10 @@ Notes:
 - Later overrides win
 - For available keys, run `agsci investigate --help` or inspect `configs/config.yaml`
 
+## Paper workflow
+
+Paper drafting and editing default to a compact evidence → frozen plan → cited draft → host validation → scoped repair → global review workflow. See [Paper workflow](paper_workflow.md) for artifacts, compatibility mode, and per-stage token reporting.
+
 ## Standalone investigation examples
 
 `agsci investigate` is the investigation stage on its own: idea generation plus attempt
